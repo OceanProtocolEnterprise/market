@@ -19,6 +19,7 @@ import {
   PolicyServerPrimitive,
   PolicyServerGetOpaServerUrlAction
 } from 'src/@types/PolicyServer'
+import { getNodeStatus } from '@utils/nodeStatus'
 
 const POLICY_SERVER_REQUEST_TIMEOUT = 10_000
 
@@ -26,18 +27,13 @@ export async function getIsPolicyServerConfigured(
   serviceEndpoint: string,
   signal?: AbortSignal
 ): Promise<boolean> {
-  const nodeUrl = serviceEndpoint.replace(/\/+$/, '')
-  const response = await axios.post(
-    `${nodeUrl}/directCommand`,
-    { command: 'status' },
-    { signal, timeout: POLICY_SERVER_REQUEST_TIMEOUT }
-  )
+  const status = await getNodeStatus(serviceEndpoint, signal)
 
-  if (typeof response.data?.isPSConfigured !== 'boolean') {
+  if (typeof status.isPSConfigured !== 'boolean') {
     throw new Error('Ocean node status returned an invalid response.')
   }
 
-  return response.data.isPSConfigured
+  return status.isPSConfigured
 }
 
 export async function getOpaServerUrl(
