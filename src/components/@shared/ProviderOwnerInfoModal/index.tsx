@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Modal from '@shared/atoms/Modal'
+import { getNodeOwnerInfo } from '@utils/nodeStatus'
 import styles from './index.module.css'
 
 type OwnerInfoEntry = {
@@ -11,10 +12,6 @@ type JsonValue = string | number | boolean | null | JsonObject | JsonValue[]
 
 type JsonObject = {
   [key: string]: JsonValue
-}
-
-type ProviderEndpointsResponse = {
-  ownerInfo?: JsonObject
 }
 
 export default function ProviderOwnerInfoModal({
@@ -57,29 +54,23 @@ export default function ProviderOwnerInfoModal({
     if (!isOpen) return
 
     let cancelled = false
+    const controller = new AbortController()
     async function loadOwnerInfo() {
       setOwnerInfo(undefined)
       setIsOwnerInfoLoading(true)
 
       if (!providerUrl) {
         console.warn(
-          '[ProviderOwnerInfoModal] Missing providerUrl. Skipping ProviderInstance.getEndpoints call.'
+          '[ProviderOwnerInfoModal] Missing providerUrl. Skipping owner info request.'
         )
         if (!cancelled) setIsOwnerInfoLoading(false)
         return
       }
 
       try {
-        const response = await fetch(providerUrl)
-        if (!response.ok) {
-          throw new Error(
-            `Failed to fetch provider endpoints: ${response.status}`
-          )
-        }
-
-        const endpoints = (await response.json()) as ProviderEndpointsResponse
+        const info = await getNodeOwnerInfo(providerUrl, controller.signal)
         if (!cancelled) {
-          setOwnerInfo(endpoints?.ownerInfo || {})
+          setOwnerInfo(info as JsonObject)
         }
       } catch (error) {
         console.log('[ProviderOwnerInfoModal] Failed to fetch provider info:', {
@@ -95,6 +86,7 @@ export default function ProviderOwnerInfoModal({
     loadOwnerInfo()
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [isOpen, providerUrl])
 
