@@ -1,11 +1,5 @@
-import { LoggerInstance } from '@oceanprotocol/lib'
-import {
-  escapeEsReservedCharacters,
-  generateBaseQuery,
-  getFilterTerm,
-  parseFilters,
-  queryMetadata
-} from '@utils/aquarius'
+import { AssetFilter, LoggerInstance } from '@oceanprotocol/lib'
+import { generateBaseQuery, parseFilters, queryMetadata } from '@utils/aquarius'
 import queryString from 'query-string'
 import { CancelToken } from 'axios'
 import {
@@ -72,115 +66,25 @@ function getSearchQuery(
   filterSet?: string | string[],
   assetState?: string | string[],
   nodeUriIndex?: string | string[]
-): SearchQuery {
-  text = escapeEsReservedCharacters(text)
-  const emptySearchTerm = text === undefined || text === ''
-  const filters: FilterTerm[] = []
-  if (assetState) {
-    const normalizeState = (s: string): number => Number(s)
+): AssetQuery {
+  const filter: AssetFilter = {}
 
-    if (Array.isArray(assetState)) {
-      const stateNumbers = assetState
-        .map(normalizeState)
-        .filter((v) => !isNaN(v))
-      if (stateNumbers.length > 0) {
-        filters.push({
-          terms: {
-            'indexedMetadata.nft.state': stateNumbers
-          }
-        })
-      }
-    } else {
-      const stateNumber = normalizeState(assetState)
-      if (!isNaN(stateNumber)) {
-        filters.push({
-          term: {
-            'indexedMetadata.nft.state': stateNumber
-          }
-        })
-      }
-    }
-  } else {
-    filters.push({
-      terms: {
-        'indexedMetadata.nft.state': [
-          State.Active,
-          State.EndOfLife,
-          State.OrderingIsTemporaryDisabled
-        ]
-      }
-    })
-  }
+  const stateNumbers = (Array.isArray(assetState) ? assetState : [assetState])
+    .filter((state) => state !== undefined && state !== '')
+    .map(Number)
+    .filter((state) => !isNaN(state))
+  filter.nftStates =
+    stateNumbers.length > 0
+      ? stateNumbers
+      : [State.Active, State.EndOfLife, State.OrderingIsTemporaryDisabled]
 
-  let searchTerm = text || ''
-  let nestedQuery
   if (tags) {
-    filters.push(getFilterTerm('metadata.tags.keyword', tags))
+    filter.tags = [tags]
   } else {
-    searchTerm = searchTerm.trim()
-    const modifiedSearchTerm = searchTerm.split(' ').join(' OR ').trim()
-    const noSpaceSearchTerm = searchTerm.split(' ').join('').trim()
-
-    const prefixedSearchTerm =
-      emptySearchTerm && searchTerm
-        ? searchTerm
-        : !emptySearchTerm && searchTerm
-        ? '*' + searchTerm + '*'
-        : '**'
-    const searchFields = [
-      'id',
-      'indexedMetadata.nft.owner',
-      'indexedMetadata.stats.datatokenAddress',
-      'indexedMetadata.stats.name',
-      'indexedMetadata.stats.symbol',
-      'credentialSubject.metadata.name^10',
-      'credentialSubject.metadata.author',
-      'credentialSubject.metadata.description',
-      'credentialSubject.metadata.tags'
-    ]
-
-    nestedQuery = {
-      must: [
-        {
-          bool: {
-            should: [
-              {
-                query_string: {
-                  query: `${modifiedSearchTerm}`,
-                  fields: searchFields,
-                  minimum_should_match: '2<75%',
-                  phrase_slop: 2,
-                  boost: 5
-                }
-              },
-              {
-                query_string: {
-                  query: `${noSpaceSearchTerm}*`,
-                  fields: searchFields,
-                  boost: 5,
-                  lenient: true
-                }
-              },
-              {
-                match_phrase: {
-                  content: {
-                    query: `${searchTerm}`,
-                    boost: 10
-                  }
-                }
-              },
-              {
-                query_string: {
-                  query: `${prefixedSearchTerm}`,
-                  fields: searchFields,
-                  default_operator: 'AND'
-                }
-              }
-            ]
-          }
-        }
-      ]
-    }
+    // the node matches each word in the name, description, author, tags, owner and
+    // datatoken fields, or the whole text as a DID
+    const searchTerm = text?.trim().slice(0, 512)
+    if (searchTerm) filter.text = searchTerm
   }
 
   const selectedBlockchainIds = (
@@ -202,22 +106,17 @@ function getSearchQuery(
     { accessType, serviceType, priceType, filterSet, nodeUriIndex },
     ['accessType', 'serviceType', 'priceType', 'filterSet', 'nodeUriIndex']
   )
-  parseFilters(filtersList, filterSets).forEach((term) => filters.push(term))
-  const normalizedPage = normalizeSearchPage(page)
+  Object.assign(filter, parseFilters(filtersList, filterSets))
 
   const baseQueryParams = {
     chainIds: effectiveChainIds,
-    nestedQuery,
-    esPaginationOptions: {
-      from: normalizedPage,
-      size: Number(offset) || 21
-    },
-    sortOptions: { sortBy: sort, sortDirection },
-    filters
+    filter,
+    page: normalizeSearchPage(page),
+    size: Number(offset) || 21,
+    sortOptions: { sortBy: sort, sortDirection }
   } as BaseQueryParams
 
-  const query = generateBaseQuery(baseQueryParams)
-  return query
+  return generateBaseQuery(baseQueryParams)
 }
 
 export async function getResults(

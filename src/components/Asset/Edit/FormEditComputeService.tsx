@@ -8,11 +8,7 @@ import {
 import { Field, useFormikContext } from 'formik'
 import Input from '@shared/FormInput'
 import { AssetSelectionAsset } from '@shared/FormInput/InputElement/AssetSelection'
-import {
-  generateBaseQuery,
-  getFilterTerm,
-  queryMetadata
-} from '@utils/aquarius'
+import { generateBaseQuery, queryMetadata } from '@utils/aquarius'
 import { useCancelToken } from '@hooks/useCancelToken'
 import { SortTermOptions } from '../../../@types/aquarius/SearchQuery'
 import { transformAssetToAssetSelectionEdit } from '@utils/assetConverter'
@@ -245,8 +241,8 @@ export default function FormEditComputeService({
     ): Promise<AssetSelectionAsset[]> => {
       const baseParams = {
         chainIds: [chainId],
-        sort: { sortBy: SortTermOptions.Created },
-        filters: [getFilterTerm('credentialSubject.metadata.type', 'algorithm')]
+        sortOptions: { sortBy: SortTermOptions.Created },
+        filter: { types: ['algorithm'] }
       } as BaseQueryParams
 
       const query = generateBaseQuery(baseParams)

@@ -7,12 +7,7 @@ import {
   getHash
 } from '@oceanprotocol/lib'
 import { CancelToken } from 'axios'
-import {
-  queryMetadata,
-  getFilterTerm,
-  generateBaseQuery,
-  getAssetsFromDids
-} from './aquarius'
+import { queryMetadata, generateBaseQuery, getAssetsFromDids } from './aquarius'
 import { getServiceById } from './ddo'
 import { SortTermOptions } from '../@types/aquarius/SearchQuery'
 import { AssetSelectionAsset } from '@shared/FormInput/InputElement/AssetSelection'
@@ -50,20 +45,15 @@ type ComputeFormLike = {
 async function getAssetMetadata(
   queryDtList: string[],
   cancelToken: CancelToken,
-  chainIds: number[],
-  index?: string
+  chainIds: number[]
 ): Promise<Asset[]> {
   const baseQueryparams = {
-    index: index ?? 'op_ddo_v5.0.0',
     chainIds,
-    filters: [
-      getFilterTerm(
-        'credentialSubject.services.datatokenAddress.keyword',
-        queryDtList
-      ),
-      getFilterTerm('credentialSubject.services.type', 'compute'),
-      getFilterTerm('credentialSubject.metadata.type', 'dataset')
-    ],
+    filter: {
+      datatokenAddresses: queryDtList,
+      serviceTypes: ['compute'],
+      types: ['dataset']
+    },
     ignorePurgatory: true
   } as BaseQueryParams
   const query = generateBaseQuery(baseQueryparams)
@@ -126,44 +116,37 @@ export function getAlgorithmAllowlistQuery(
   trustedPublishersList: string[],
   chainId?: number,
   allAlgosAllowed?: boolean
-): SearchQuery {
+): AssetQuery {
   const algorithmDidList = trustedAlgorithmList?.map((x) => x.did)
-  const allowlistShould: FilterTerm[] = []
+  // an algorithm is allowed when its DID or its publisher is trusted
+  const allowlist: { ids?: string[]; owners?: string[] } = {}
 
-  const baseParams = {
-    chainIds: [chainId],
-    sort: { sortBy: SortTermOptions.Created },
-    filters: [getFilterTerm('credentialSubject.metadata.type', 'algorithm')],
-    esPaginationOptions: {
-      size: 3000
-    }
-  } as BaseQueryParams
-
-  algorithmDidList?.length > 0 &&
-    !allAlgosAllowed &&
-    allowlistShould.push(getFilterTerm('_id', algorithmDidList))
+  if (algorithmDidList?.length > 0 && !allAlgosAllowed) {
+    allowlist.ids = algorithmDidList
+  }
 
   if (
     trustedPublishersList?.length > 0 &&
     !(trustedPublishersList.length === 1 && trustedPublishersList[0] === '*')
   ) {
-    allowlistShould.push(
-      getFilterTerm(
-        'indexedMetadata.nft.owner',
-        trustedPublishersList.map((address) => address.toLowerCase())
-      )
+    allowlist.owners = trustedPublishersList.map((address) =>
+      address.toLowerCase()
     )
   }
 
-  if (!allAlgosAllowed && allowlistShould.length > 0) {
-    baseParams.nestedQuery = {
-      should: allowlistShould,
-      minimum_should_match: 1
-    }
-  }
+  const baseParams = {
+    chainIds: [chainId],
+    sortOptions: { sortBy: SortTermOptions.Created },
+    filter: {
+      types: ['algorithm'],
+      ...(!allAlgosAllowed && Object.keys(allowlist).length > 0
+        ? { anyOf: [allowlist] }
+        : {})
+    },
+    size: 3000
+  } as BaseQueryParams
 
-  const query = generateBaseQuery(baseParams)
-  return query
+  return generateBaseQuery(baseParams)
 }
 
 function isAllAlgoAllowed(compute: ServiceComputeOptions): boolean {

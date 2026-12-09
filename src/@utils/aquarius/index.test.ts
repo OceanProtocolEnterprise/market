@@ -1,91 +1,123 @@
+import { ProviderInstance } from '@oceanprotocol/lib'
 import {
   SortDirectionOptions,
   SortTermOptions
 } from '../../@types/aquarius/SearchQuery'
 import {
-  escapeEsReservedCharacters,
-  getFilterTerm,
   parseFilters,
   generateBaseQuery,
-  getWhitelistShould,
-  sortMergedResults
+  getWhitelistFilter,
+  sortMergedResults,
+  queryMetadata,
+  getAsset,
+  getUserOrders,
+  getTagsList,
+  toNodeSort
 } from '.'
 import { Asset } from 'src/@types/Asset'
+import {
+  metadataCacheUri,
+  nodeUriIndex,
+  dataspace,
+  allowDynamicPricing
+} from '../../../app.config.cjs'
 
-const defaultBaseQueryReturn: SearchQuery = {
-  from: 0,
-  query: {
-    bool: {
-      filter: [
-        { terms: { chainId: [1, 3] } },
-        { term: { _index: 'aquarius' } },
-        { term: { 'purgatory.state': false } },
-        {
-          bool: {
-            must_not: [
-              { term: { 'nft.state': 5 } },
-              { term: { 'price.type': 'pool' } }
-            ]
-          }
-        }
-      ]
-    }
-  },
-  size: 1000
-}
+// ocean.js loads libp2p (ESM only), which jest cannot require: mock the calls we use
+jest.mock('@oceanprotocol/lib', () => ({
+  LoggerInstance: { log: jest.fn(), error: jest.fn(), warn: jest.fn() },
+  ProviderInstance: { query: jest.fn(), resolveDdo: jest.fn() }
+}))
 
-// add whitelist filtering
-if (getWhitelistShould()?.length > 0) {
-  const whitelistQuery = {
-    bool: {
-      should: [...getWhitelistShould()],
-      minimum_should_match: 1
-    }
+const queryMock = ProviderInstance.query as jest.Mock
+const resolveDdoMock = ProviderInstance.resolveDdo as jest.Mock
+const cacheUris = (
+  Array.isArray(metadataCacheUri) ? metadataCacheUri : [metadataCacheUri]
+).map((uri: string) => uri.trim().replace(/\/+$/, ''))
+
+// the defaults that generateBaseQuery adds to every asset search
+function defaultFilter() {
+  const whitelist = getWhitelistFilter()
+  return {
+    versions: ['5.0.0'],
+    ...(allowDynamicPricing === 'true' ? {} : { excludePriceTypes: ['pool'] }),
+    ...(nodeUriIndex?.length > 0 ? { serviceEndpoints: nodeUriIndex } : {}),
+    ...(dataspace ? { dataspace } : {}),
+    ...(whitelist ? { anyOf: [whitelist] } : {})
   }
-  Object.hasOwn(defaultBaseQueryReturn.query.bool, 'must')
-    ? defaultBaseQueryReturn.query.bool.must.push(whitelistQuery)
-    : (defaultBaseQueryReturn.query.bool.must = [whitelistQuery])
 }
 
 describe('@utils/aquarius', () => {
-  test('escapeEsReservedCharacters', () => {
-    expect(escapeEsReservedCharacters('<')).toBe('\\<')
+  beforeEach(() => {
+    queryMock.mockReset()
+    resolveDdoMock.mockReset()
   })
 
-  test('getFilterTerm with string value', () => {
-    expect(getFilterTerm('hello', 'world')).toStrictEqual({
-      term: { hello: 'world' }
-    })
-  })
-
-  test('getFilterTerm with array value', () => {
-    expect(getFilterTerm('hello', ['world', 'domination'])).toStrictEqual({
-      terms: { hello: ['world', 'domination'] }
-    })
-  })
-
-  test('parseFilters converts selected asset states to numeric query terms', () => {
-    expect(parseFilters({ assetState: ['0', '4', '5'] }, {})).toStrictEqual([
-      { terms: { 'indexedMetadata.nft.state': [0, 4, 5] } }
-    ])
-  })
-
-  test('generateBaseQuery', () => {
-    expect(generateBaseQuery({ chainIds: [1, 3] })).toStrictEqual(
-      defaultBaseQueryReturn
+  test('parseFilters maps the filter panel to node filters', () => {
+    const filter = parseFilters(
+      {
+        accessType: ['compute'],
+        serviceType: ['dataset'],
+        priceType: ['fixedrate'],
+        filterSet: ['mobility', 'industry'],
+        assetState: ['0', '4', '5'],
+        nodeUriIndex: ['https://node.example.com'],
+        supportedBlockchain: ['11155111']
+      },
+      { mobility: ['cars', 'traffic'], industry: ['traffic', 'iot'] }
     )
-  })
-
-  test('generateBaseQuery aggs are passed through', () => {
-    expect(
-      generateBaseQuery({ chainIds: [1, 3], aggs: 'hello world' })
-    ).toStrictEqual({
-      ...defaultBaseQueryReturn,
-      aggs: 'hello world'
+    expect(filter).toStrictEqual({
+      serviceTypes: ['compute'],
+      types: ['dataset'],
+      priceTypes: ['fixedrate'],
+      tags: ['cars', 'traffic', 'iot'],
+      nftStates: [0, 4, 5],
+      serviceEndpoints: ['https://node.example.com']
     })
   })
 
-  test('generateBaseQuery sortOptions are passed through', () => {
+  test('parseFilters turns the time filter into createdAfter', () => {
+    const before = Date.now()
+    const { createdAfter } = parseFilters({ filterTime: ['86400000'] }, {})
+    const created = Date.parse(createdAfter)
+    expect(created).toBeLessThanOrEqual(before - 86400000 + 1000)
+    expect(created).toBeGreaterThanOrEqual(before - 86400000 - 1000)
+  })
+
+  test('generateBaseQuery adds the market defaults', () => {
+    expect(generateBaseQuery({ chainIds: [1, 3] })).toStrictEqual({
+      type: 'assets',
+      filter: { ...defaultFilter(), chainIds: [1, 3] },
+      page: 1,
+      size: 1000
+    })
+  })
+
+  test('generateBaseQuery maps purgatory, state, paging and invalid chains', () => {
+    const query = generateBaseQuery({
+      chainIds: [undefined, 10],
+      ignorePurgatory: true,
+      ignoreState: true,
+      page: 3,
+      size: 20000
+    })
+    expect(query.filter.chainIds).toStrictEqual([10])
+    expect(query.filter.includePurgatory).toBe(true)
+    expect(query.filter.includeUnlisted).toBe(true)
+    expect(query.page).toBe(3)
+    expect(query.size).toBe(10000)
+  })
+
+  test('generateBaseQuery keeps the service endpoints of the caller', () => {
+    const query = generateBaseQuery({
+      filter: { serviceEndpoints: ['https://other.example.com'] }
+    })
+    expect(query.filter.serviceEndpoints).toStrictEqual([
+      'https://other.example.com'
+    ])
+    expect(generateBaseQuery({}, true).filter.serviceEndpoints).toBeUndefined()
+  })
+
+  test('generateBaseQuery maps the sort options', () => {
     expect(
       generateBaseQuery({
         chainIds: [1, 3],
@@ -93,13 +125,14 @@ describe('@utils/aquarius', () => {
           sortBy: SortTermOptions.Created,
           sortDirection: SortDirectionOptions.Ascending
         }
-      })
-    ).toStrictEqual({
-      ...defaultBaseQueryReturn,
-      sort: {
-        'indexedMetadata.event.block': 'asc'
-      }
+      }).sort
+    ).toStrictEqual({ by: 'created', order: 'asc' })
+    expect(toNodeSort({ sortBy: SortTermOptions.Relevance })).toStrictEqual({
+      by: 'relevance',
+      order: 'desc'
     })
+    expect(toNodeSort({ sortBy: SortTermOptions.Price })?.by).toBe('price')
+    expect(toNodeSort(undefined)).toBeUndefined()
   })
 
   test('sortMergedResults sorts created assets by time across chains', () => {
@@ -124,8 +157,82 @@ describe('@utils/aquarius', () => {
 
     expect(
       sortMergedResults([olderOpAsset, newerEthAsset], {
-        [SortTermOptions.Created]: SortDirectionOptions.Descending
+        by: 'created',
+        order: 'desc'
       }).map((asset) => asset.id)
     ).toStrictEqual(['eth-sepolia', 'op-sepolia'])
+  })
+
+  test('queryMetadata runs the query through ocean.js', async () => {
+    const asset = { id: 'did:ope:1' }
+    queryMock.mockResolvedValue({ results: [asset], totalResults: 42 })
+    const query = generateBaseQuery({ chainIds: [1], page: 2, size: 21 })
+
+    const result = await queryMetadata(query, undefined)
+
+    expect(queryMock).toHaveBeenCalled()
+    const [uri, sentQuery] = queryMock.mock.calls[0]
+    expect(cacheUris).toContain(uri)
+    expect(sentQuery.type).toBe('assets')
+    expect(sentQuery.filter.chainIds).toStrictEqual([1])
+    expect(sentQuery).not.toHaveProperty('query')
+    expect(sentQuery).not.toHaveProperty('from')
+    expect(result.results).toStrictEqual([asset])
+    expect(result.totalResults).toBe(42)
+  })
+
+  test('queryMetadata returns undefined when every node fails', async () => {
+    queryMock.mockRejectedValue(new Error('Query failed: 400'))
+    const result = await queryMetadata(generateBaseQuery({}), undefined)
+    expect(result).toBeUndefined()
+  })
+
+  test('getAsset resolves the DDO through ocean.js', async () => {
+    const did =
+      'did:ope:0c184915b07b44c888d468be85a9b28253e80070e5294b1aaed81c2f0264e430'
+    resolveDdoMock.mockResolvedValue({ id: did })
+    expect(await getAsset(did, undefined)).toStrictEqual({ id: did })
+    expect(resolveDdoMock.mock.calls[0][1]).toBe(did)
+  })
+
+  test('getAsset returns undefined when no node has the DDO', async () => {
+    const did =
+      'did:ope:0c184915b07b44c888d468be85a9b28253e80070e5294b1aaed81c2f0264e430'
+    resolveDdoMock.mockResolvedValue(null)
+    expect(await getAsset(did, undefined)).toBeUndefined()
+  })
+
+  test('getUserOrders queries the orders of the consumer or payer', async () => {
+    queryMock.mockResolvedValue({
+      results: [{ orderId: '0x1' }],
+      totalResults: 1
+    })
+    await getUserOrders('0xabc', undefined, 1)
+    expect(queryMock.mock.calls[0][1]).toStrictEqual({
+      type: 'orders',
+      filter: { consumer: '0xabc' },
+      page: 1,
+      size: 1000
+    })
+
+    queryMock.mockClear()
+    await getUserOrders('0xabc', undefined, 2, 'payer.keyword')
+    expect(queryMock.mock.calls[0][1].filter).toStrictEqual({ payer: '0xabc' })
+
+    queryMock.mockClear()
+    expect(await getUserOrders('0xabc', undefined, 11)).toBeUndefined()
+    expect(queryMock).not.toHaveBeenCalled()
+  })
+
+  test('getTagsList reads the tags answer of the node', async () => {
+    queryMock.mockResolvedValue({
+      results: [
+        { tag: 'weather', count: 3 },
+        { tag: 'ai', count: 1 }
+      ],
+      totalResults: 2
+    })
+    expect(await getTagsList([1], undefined)).toStrictEqual(['ai', 'weather'])
+    expect(queryMock.mock.calls[0][1].type).toBe('tags')
   })
 })

@@ -41,30 +41,11 @@ export default function RelatedAssets(): ReactElement {
 
         // safeguard against faults in the metadata
         if (assetTags instanceof Array) {
-          const tagQuery = {
-            ...generateBaseQuery({
-              chainIds,
-              esPaginationOptions: { from: 0, size: 4 }
-            }),
-            query: {
-              bool: {
-                must: [
-                  {
-                    terms: {
-                      'credentialSubject.metadata.tags.keyword': assetTags
-                    }
-                  }
-                ],
-                must_not: [
-                  {
-                    term: {
-                      id: assetId
-                    }
-                  }
-                ]
-              }
-            }
-          }
+          const tagQuery = generateBaseQuery({
+            chainIds,
+            filter: { tags: assetTags, excludeIds: [assetId] },
+            size: 4
+          })
           tagResults =
             (await queryMetadata(tagQuery, newCancelToken()))?.results || []
         }
