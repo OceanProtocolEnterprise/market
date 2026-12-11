@@ -1,3 +1,5 @@
+import type { AssetFilter } from '@oceanprotocol/lib'
+
 export enum SortDirectionOptions {
   Ascending = 'asc',
   Descending = 'desc'
@@ -48,27 +50,19 @@ declare global {
     sortDirection?: SortDirectionOptions
   }
 
-  interface FilterTerm {
-    [property: string]: {
-      [property: string]:
-        | string
-        | number
-        | boolean
-        | number[]
-        | string[]
-        | { gte: string }
-    }
-  }
-
   type Filters = FilterByTypeOptions | FilterByAccessOptions
 
-  interface SearchQuery {
-    from?: number
-    size?: number
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    query: any
-    sort?: { [jsonPath: string]: SortDirectionOptions }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    aggs?: any
+  // A DDO search of the node (ocean.js `query`, type `assets`): typed filters, a sort
+  // key and a page. See the "DDO search" section of the ocean-node docs/database.md
+  interface AssetQuery {
+    type?: 'assets'
+    filter: AssetFilter
+    sort?: {
+      by: 'created' | 'orders' | 'price' | 'tokenSymbol' | 'relevance'
+      order?: 'asc' | 'desc'
+    }
+    // starts at 1; page x size is 10000 at most
+    page: number
+    size: number
   }
 }

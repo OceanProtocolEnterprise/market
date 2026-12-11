@@ -1,16 +1,11 @@
-interface EsPaginationOptions {
-  from?: number
-  size?: number
-}
-
+// The search of a market page; generateBaseQuery adds the market defaults
 interface BaseQueryParams {
-  chainIds: number[]
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  nestedQuery?: any
-  esPaginationOptions?: EsPaginationOptions
+  chainIds?: number[]
+  filter?: import('@oceanprotocol/lib').AssetFilter
+  // starts at 1
+  page?: number
+  size?: number
   sortOptions?: SortOptions
-  aggs?: any
-  filters?: FilterTerm[]
   ignorePurgatory?: boolean
   ignoreState?: boolean
 }

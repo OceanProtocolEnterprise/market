@@ -1,6 +1,12 @@
-import { LoggerInstance } from '@oceanprotocol/lib'
+import {
+  AssetFilter,
+  LoggerInstance,
+  ProviderInstance,
+  QueryResult,
+  SearchQuery as NodeSearchQuery
+} from '@oceanprotocol/lib'
 import { AssetSelectionAsset } from '@shared/FormInput/InputElement/AssetSelection'
-import axios, { CancelToken, AxiosResponse } from 'axios'
+import axios, { CancelToken } from 'axios'
 import {
   metadataCacheUri,
   allowDynamicPricing,
@@ -27,91 +33,103 @@ import {
   hasTrustedContainerChanged
 } from '@utils/computeContainerUpdates'
 
+// The node reads the first 10000 documents of a query at most (page x size)
+export const MAX_RESULT_WINDOW = 10000
 export const MAXIMUM_NUMBER_OF_PAGES_WITH_RESULTS = 476
+// the market shows DDO v5 assets only
+const DDO_VERSION = '5.0.0'
+const DEFAULT_PAGE_SIZE = 1000
 
-export function escapeEsReservedCharacters(value: string): string {
-  // eslint-disable-next-line no-useless-escape
-  const pattern = /([\!\*\+\-\=\<\>\&\|\(\)\[\]\{\}\^\~\?\:\\/"])/g
-  return value?.replace(pattern, '\\$1')
+type SortBy = AssetQuery['sort']['by']
+
+// the sort key of the node for a sort option of the market (the URL keeps the old values)
+const SORT_BY: Record<string, SortBy> = {
+  [SortTermOptions.Created]: 'created',
+  [SortTermOptions.Relevance]: 'relevance',
+  [SortTermOptions.Orders]: 'orders',
+  [SortTermOptions.Price]: 'price',
+  [SortTermOptions.TokenSymbol]: 'tokenSymbol',
+  created: 'created',
+  relevance: 'relevance',
+  orders: 'orders',
+  price: 'price',
+  tokenSymbol: 'tokenSymbol'
+}
+
+export function toNodeSort(
+  sortOptions?: SortOptions
+): AssetQuery['sort'] | undefined {
+  const by = sortOptions?.sortBy && SORT_BY[sortOptions.sortBy]
+  if (!by) return undefined
+  return {
+    by,
+    order:
+      sortOptions.sortDirection === SortDirectionOptions.Ascending
+        ? 'asc'
+        : 'desc'
+  }
+}
+
+function toPage(page?: number): number {
+  const parsed = Number(page)
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : 1
+}
+
+function toSize(size?: number): number {
+  const parsed = Number(size)
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_PAGE_SIZE
+  return Math.min(Math.floor(parsed), MAX_RESULT_WINDOW)
+}
+
+function nonEmpty<T>(values?: T[]): T[] | undefined {
+  return values?.length > 0 ? values : undefined
 }
 
 /**
- * @param filterField the name of the actual field from the ddo schema e.g. 'id','service.attributes.main.type'
- * @param value the value of the filter
- * @returns json structure of the es filter
+ * The asset filters of the market filter panel (search page, profile).
+ * @returns the node filters for the selected values; unset filters are left out
  */
-type TFilterValue = string | number | boolean | number[] | string[]
-type TFilterKey = 'terms' | 'term' | 'match' | 'match_phrase'
-export function getFilterTerm(
-  filterField: string,
-  value: TFilterValue,
-  key: TFilterKey = 'term'
-): FilterTerm {
-  const isArray = Array.isArray(value)
-  const useKey = key === 'term' ? (isArray ? 'terms' : 'term') : key
-  return {
-    [useKey]: {
-      [filterField]: value
-    }
-  }
-}
-
-function getRangeFilterTerm(filterField: string, gteValue: string): FilterTerm {
-  return {
-    range: {
-      [filterField]: {
-        gte: gteValue
-      }
-    }
-  }
-}
-
 export function parseFilters(
   filtersList: Filters,
   filterSets: { [key: string]: string[] }
-): FilterTerm[] {
-  const filterQueryPath = {
-    accessType: 'credentialSubject.services.type',
-    serviceType: 'credentialSubject.metadata.type',
-    priceType: 'indexedMetadata.stats.prices.type',
-    filterSet: 'credentialSubject.metadata.tags.keyword',
-    filterTime: 'credentialSubject.metadata.created',
-    assetState: 'indexedMetadata.nft.state',
-    nodeUriIndex: 'credentialSubject.services.serviceEndpoint.keyword'
-  }
-  if (filtersList) {
-    const filterTerms = Object.keys(filtersList)?.map((key) => {
-      if (!filterQueryPath[key]) {
-        return undefined
-      }
-      if (key === 'filterSet') {
-        const tags = filtersList[key].reduce(
-          (acc, set) => [...acc, ...filterSets[set]],
-          []
-        )
-        const uniqueTags = [...new Set(tags)]
-        return uniqueTags.length > 0
-          ? getFilterTerm(filterQueryPath[key], uniqueTags)
-          : undefined
-      }
-      if (key === 'filterTime' && filtersList[key]?.length > 0) {
-        const now = new Date()
-        const targetDate = new Date(now.getTime() - Number(filtersList[key][0]))
-        const targetDateISOString = targetDate.toISOString()
-        return getRangeFilterTerm(filterQueryPath[key], targetDateISOString)
-      }
-      if (key === 'assetState' && filtersList[key]?.length > 0) {
-        return getFilterTerm(filterQueryPath[key], filtersList[key].map(Number))
-      }
-      if (filtersList[key]?.length > 0) {
-        return getFilterTerm(filterQueryPath[key], filtersList[key])
-      }
-      return undefined
-    })
+): AssetFilter {
+  const filter: AssetFilter = {}
+  if (!filtersList) return filter
 
-    return filterTerms.filter((term) => term !== undefined)
+  const values = (key: string): string[] =>
+    (filtersList[key] || []).filter((value) => value !== '')
+
+  const serviceTypes = values('accessType') as AssetFilter['serviceTypes']
+  if (serviceTypes.length > 0) filter.serviceTypes = serviceTypes
+
+  const types = values('serviceType') as AssetFilter['types']
+  if (types.length > 0) filter.types = types
+
+  const priceTypes = values('priceType')
+  if (priceTypes.length > 0) filter.priceTypes = priceTypes
+
+  const tags = [
+    ...new Set(values('filterSet').flatMap((set) => filterSets[set] || []))
+  ]
+  if (tags.length > 0) filter.tags = tags
+
+  const filterTime = values('filterTime')
+  if (filterTime.length > 0) {
+    const createdAfter = new Date(Date.now() - Number(filterTime[0]))
+    if (!Number.isNaN(createdAfter.getTime())) {
+      filter.createdAfter = createdAfter.toISOString()
+    }
   }
-  return []
+
+  const nftStates = values('assetState')
+    .map(Number)
+    .filter((state) => Number.isFinite(state))
+  if (nftStates.length > 0) filter.nftStates = nftStates
+
+  const serviceEndpoints = values('nodeUriIndex')
+  if (serviceEndpoints.length > 0) filter.serviceEndpoints = serviceEndpoints
+
+  return filter
 }
 
 function getSupportedBlockchainChainIds(filtersList?: Filters): number[] {
@@ -122,126 +140,78 @@ function getSupportedBlockchainChainIds(filtersList?: Filters): number[] {
     .filter((chainId) => Number.isFinite(chainId))
 }
 
-export function getWhitelistShould(): FilterTerm[] {
+// the owners and datatokens of address.config.cjs: an asset must match one of them
+export function getWhitelistFilter(): AssetFilter['anyOf'][number] | undefined {
   const { whitelists } = addressConfig
-
-  const whitelistFilterTerms = Object.entries(whitelists)
-    .filter(([, whitelist]) => whitelist?.length > 0)
-    .map(([field, whitelist]) =>
-      whitelist.map((address) => getFilterTerm(field, address, 'match'))
-    )
-    .reduce((prev, cur) => prev.concat(cur), [])
-
-  return whitelistFilterTerms?.length > 0 ? whitelistFilterTerms : []
-}
-
-function getDynamicPricingMustNot(): // eslint-disable-next-line camelcase
-FilterTerm | undefined {
-  return allowDynamicPricing === 'true'
-    ? undefined
-    : getFilterTerm('indexedMetadata.stats.prices.type', 'pool')
-}
-
-function getDataspaceFilterTerm(): FilterTerm | undefined {
-  if (!dataspace) return undefined
-  return getFilterTerm('credentialSubject.dataspace.keyword', dataspace)
-}
-
-function hasServiceEndpointFilter(filters?: FilterTerm[]): boolean {
-  return (
-    filters?.some((filter) =>
-      JSON.stringify(filter).includes(
-        'credentialSubject.services.serviceEndpoint.keyword'
-      )
-    ) || false
+  const owners = nonEmpty<string>(whitelists['indexedMetadata.nft.owner'])
+  const datatokenAddresses = nonEmpty<string>(
+    whitelists['indexedMetadata.stats.datatokenAddress']
   )
+  if (!owners && !datatokenAddresses) return undefined
+  return {
+    ...(owners ? { owners } : {}),
+    ...(datatokenAddresses ? { datatokenAddresses } : {})
+  }
 }
 
+/**
+ * The DDO search of the market: the filters of the caller plus the market defaults
+ * (DDO v5, chains, purgatory, unlisted assets, dynamic pricing, the indexed nodes,
+ * the dataspace and the whitelist).
+ * @param allNode do not limit the search to the services of `nodeUriIndex`
+ */
 export function generateBaseQuery(
   baseQueryParams: BaseQueryParams,
-  index?: string,
   allNode?: boolean
-): SearchQuery {
-  const dataspaceFilterTerm = getDataspaceFilterTerm()
-  const shouldApplyDefaultNodeFilter =
-    !allNode && !hasServiceEndpointFilter(baseQueryParams.filters)
-  const generatedQuery = {
-    index: index ?? 'op_ddo_v5.0.0',
-    from: baseQueryParams.esPaginationOptions?.from || 0,
-    size:
-      baseQueryParams.esPaginationOptions?.size >= 0
-        ? baseQueryParams.esPaginationOptions?.size
-        : 1000,
-    query: {
-      bool: {
-        ...baseQueryParams.nestedQuery,
-        filter: [
-          ...(baseQueryParams.filters || []),
-          ...(baseQueryParams.chainIds
-            ? [
-                getFilterTerm(
-                  'credentialSubject.chainId',
-                  baseQueryParams.chainIds
-                )
-              ]
-            : []),
-          ...(baseQueryParams.ignorePurgatory
-            ? []
-            : [getFilterTerm('indexedMetadata.purgatory.state', false)]),
-          {
-            bool: {
-              must_not: [
-                !baseQueryParams.ignoreState &&
-                  getFilterTerm('indexedMetadata.nft.state', 5),
-                getDynamicPricingMustNot()
-              ]
-            }
-          },
-          ...(shouldApplyDefaultNodeFilter
-            ? [
-                {
-                  terms: {
-                    'credentialSubject.services.serviceEndpoint.keyword':
-                      nodeUriIndex
-                  }
-                }
-              ]
-            : []),
-          ...(dataspaceFilterTerm ? [dataspaceFilterTerm] : [])
-        ]
-      }
-    }
-  } as SearchQuery
+): AssetQuery {
+  const callerFilter = baseQueryParams.filter || {}
+  const whitelist = getWhitelistFilter()
+  const anyOf = [
+    ...(callerFilter.anyOf || []),
+    ...(whitelist ? [whitelist] : [])
+  ]
+  const serviceEndpoints =
+    callerFilter.serviceEndpoints ??
+    (allNode ? undefined : nonEmpty<string>(nodeUriIndex))
 
-  if (baseQueryParams.aggs !== undefined) {
-    generatedQuery.aggs = baseQueryParams.aggs
+  const chainIds = (baseQueryParams.chainIds || [])
+    .map(Number)
+    .filter((chainId) => Number.isInteger(chainId))
+
+  const filter: AssetFilter = {
+    versions: [DDO_VERSION],
+    ...callerFilter,
+    ...(chainIds.length > 0 ? { chainIds } : {}),
+    ...(baseQueryParams.ignorePurgatory ? { includePurgatory: true } : {}),
+    ...(baseQueryParams.ignoreState ? { includeUnlisted: true } : {}),
+    ...(allowDynamicPricing === 'true'
+      ? {}
+      : {
+          excludePriceTypes: [
+            ...new Set([...(callerFilter.excludePriceTypes || []), 'pool'])
+          ]
+        }),
+    ...(serviceEndpoints ? { serviceEndpoints } : {}),
+    ...(dataspace ? { dataspace } : {}),
+    ...(anyOf.length > 0 ? { anyOf } : {})
   }
 
-  if (baseQueryParams.sortOptions !== undefined) {
-    generatedQuery.sort = {
-      [`${baseQueryParams.sortOptions.sortBy}`]:
-        baseQueryParams.sortOptions.sortDirection ||
-        SortDirectionOptions.Descending
-    }
+  const query: AssetQuery = {
+    type: 'assets',
+    filter,
+    page: toPage(baseQueryParams.page),
+    size: toSize(baseQueryParams.size)
   }
-
-  // add whitelist filtering
-  if (getWhitelistShould()?.length > 0) {
-    const whitelistQuery = {
-      bool: {
-        should: [...getWhitelistShould()],
-        minimum_should_match: 1
-      }
-    }
-    Object.hasOwn(generatedQuery.query.bool, 'must')
-      ? generatedQuery.query.bool.must.push(whitelistQuery)
-      : (generatedQuery.query.bool.must = [whitelistQuery])
-  }
-
-  return generatedQuery
+  const sort = toNodeSort(baseQueryParams.sortOptions)
+  if (sort) query.sort = sort
+  return query
 }
 
-function transformQueryResult(queryResult, from = 0, size = 21): PagedAssets {
+function transformQueryResult(
+  queryResult: QueryResult,
+  from = 0,
+  size = 21
+): PagedAssets {
   const parsedFrom = Number(from)
   const parsedSize = Number(size)
   const normalizedFrom =
@@ -249,22 +219,16 @@ function transformQueryResult(queryResult, from = 0, size = 21): PagedAssets {
   const normalizedSize =
     Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 21
 
-  const result: PagedAssets = {
-    results: [],
-    page: 0,
-    totalPages: 0,
-    totalResults: 0,
-    aggregations: {}
-  }
-  result.results = queryResult.results
-
-  result.totalResults =
+  const totalResults =
     queryResult.totalResults || queryResult.results?.length || 0
 
-  result.totalPages = Math.ceil(result.totalResults / normalizedSize)
-  result.page = normalizedFrom + 1
-  result.aggregations = queryResult.aggregations || {}
-  return result
+  return {
+    results: queryResult.results,
+    page: normalizedFrom + 1,
+    totalPages: Math.ceil(totalResults / normalizedSize),
+    totalResults,
+    aggregations: {}
+  }
 }
 
 function getMetadataCacheUris(): string[] {
@@ -276,95 +240,65 @@ function getMetadataCacheUris(): string[] {
     .filter(Boolean)
 }
 
-interface AquariusQueryResult {
-  results?: Asset[]
-  totalResults?: number
-  aggregations?: unknown
-}
-
-interface MetadataCacheQuery {
-  cacheUri: string
-  query: SearchQuery
-}
-
-const serviceEndpointFilterPath =
-  'credentialSubject.services.serviceEndpoint.keyword'
-
-function getSearchFilters(query: SearchQuery): unknown[] {
-  return Array.isArray(query?.query?.bool?.filter)
-    ? query.query.bool.filter
-    : []
-}
-
-function getServiceEndpointFilterValue(filter: unknown): unknown {
-  const typedFilter = filter as {
-    terms?: Record<string, unknown>
-    term?: Record<string, unknown>
+// The axios cancel token of a caller as the abort signal of an ocean.js request
+export function toAbortSignal(cancelToken?: CancelToken): AbortSignal {
+  if (!cancelToken) return undefined
+  const controller = new AbortController()
+  if (cancelToken.reason) {
+    controller.abort(cancelToken.reason)
+  } else {
+    cancelToken.promise
+      ?.then((reason) => controller.abort(reason))
+      .catch(() => undefined)
   }
-
-  return (
-    typedFilter?.terms?.[serviceEndpointFilterPath] ||
-    typedFilter?.term?.[serviceEndpointFilterPath]
-  )
+  return controller.signal
 }
 
-function getServiceEndpointFilterValues(query: SearchQuery): string[] {
-  const filters = getSearchFilters(query)
-  const values = filters
-    .map((filter) => {
-      const filterValue = getServiceEndpointFilterValue(filter)
+function isCancelled(error: unknown): boolean {
+  return axios.isCancel(error) || (error as Error)?.name === 'AbortError'
+}
 
-      return Array.isArray(filterValue) ? filterValue : [filterValue]
-    })
-    .reduce((previous, current) => previous.concat(current), [])
-    .filter((value): value is string => typeof value === 'string')
+function logQueryError(error: unknown, context: string): void {
+  if (isCancelled(error)) {
+    LoggerInstance.log(`${context}: cancelled`)
+  } else {
+    LoggerInstance.error(`${context}: ${(error as Error)?.message}`)
+  }
+}
 
-  return [...new Set(values)]
+interface MetadataCacheQuery<Q> {
+  cacheUri: string
+  query: Q
+}
+
+function getServiceEndpointFilterValues(query: AssetQuery): string[] {
+  return [...new Set(query?.filter?.serviceEndpoints || [])]
 }
 
 function replaceServiceEndpointFilter(
-  query: SearchQuery,
+  query: AssetQuery,
   serviceEndpoint: string
-): SearchQuery {
+): AssetQuery {
   return {
     ...query,
-    query: {
-      ...query.query,
-      bool: {
-        ...query.query.bool,
-        filter: getSearchFilters(query).map((filter) => {
-          if (getServiceEndpointFilterValue(filter)) {
-            return getFilterTerm(serviceEndpointFilterPath, [serviceEndpoint])
-          }
-
-          return filter
-        })
-      }
-    }
+    filter: { ...query.filter, serviceEndpoints: [serviceEndpoint] }
   }
 }
 
-function getMergedQueryFetchSize(query: SearchQuery): number {
-  const parsedFrom = Number(query.from)
-  const parsedSize = Number(query.size)
-  const page = Number.isFinite(parsedFrom) && parsedFrom > 0 ? parsedFrom : 1
-  const size = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 21
-
-  return page * size
-}
-
-function prepareMergedCacheQuery(query: SearchQuery): SearchQuery {
+// To merge the answers of several nodes, each node gives every result up to the
+// requested page, and the market sorts and pages them together
+function prepareMergedCacheQuery(query: AssetQuery): AssetQuery {
   return {
     ...query,
-    from: 1,
-    size: getMergedQueryFetchSize(query)
+    page: 1,
+    size: Math.min(toPage(query.page) * toSize(query.size), MAX_RESULT_WINDOW)
   }
 }
 
 function buildMetadataCacheQueries(
   cacheUris: string[],
-  query: SearchQuery
-): MetadataCacheQuery[] {
+  query: AssetQuery
+): MetadataCacheQuery<AssetQuery>[] {
   const serviceEndpoints = getServiceEndpointFilterValues(query).map(
     (serviceEndpoint) => serviceEndpoint.replace(/\/+$/, '')
   )
@@ -404,18 +338,6 @@ function buildMetadataCacheQueries(
       }))
 }
 
-function getQueryResult(
-  responseData: unknown
-): AquariusQueryResult | undefined {
-  const queryResult = Array.isArray(responseData)
-    ? responseData[0]
-    : responseData
-
-  return queryResult && typeof queryResult === 'object'
-    ? (queryResult as AquariusQueryResult)
-    : undefined
-}
-
 function getSortValue(asset: Asset, path: string): string | number | undefined {
   const value = path
     .replace(/\.keyword$/, '')
@@ -431,32 +353,38 @@ function getSortValue(asset: Asset, path: string): string | number | undefined {
     : undefined
 }
 
+// the asset field that each sort key of the node orders by
+const SORT_PATHS: Record<SortBy, string> = {
+  created: SortTermOptions.Created,
+  relevance: SortTermOptions.Created,
+  orders: SortTermOptions.Orders,
+  price: SortTermOptions.Price,
+  tokenSymbol: SortTermOptions.TokenSymbol
+}
+
 function getMergedSortValue(
   asset: Asset,
-  path: string
+  by: SortBy
 ): string | number | undefined {
-  if (path === SortTermOptions.Created) {
+  if (by === 'created' || by === 'relevance') {
     return (
       asset?.indexedMetadata?.event?.datetime ??
       asset?.indexedMetadata?.nft?.created
     )
   }
 
-  return getSortValue(asset, path)
+  return getSortValue(asset, SORT_PATHS[by])
 }
 
 export function sortMergedResults(
   results: Asset[],
-  sort?: SearchQuery['sort']
+  sort?: AssetQuery['sort']
 ): Asset[] {
-  if (!sort) return results
-
-  const [sortPath, sortDirection] = Object.entries(sort)[0] || []
-  if (!sortPath) return results
+  if (!sort?.by) return results
 
   return [...results].sort((a, b) => {
-    const aValue = getMergedSortValue(a, sortPath)
-    const bValue = getMergedSortValue(b, sortPath)
+    const aValue = getMergedSortValue(a, sort.by)
+    const bValue = getMergedSortValue(b, sort.by)
 
     if (aValue === bValue) return 0
     if (typeof aValue === 'undefined') return 1
@@ -467,21 +395,17 @@ export function sortMergedResults(
         ? aValue - bValue
         : String(aValue).localeCompare(String(bValue))
 
-    return sortDirection === SortDirectionOptions.Ascending
-      ? comparison
-      : -comparison
+    return sort.order === 'asc' ? comparison : -comparison
   })
 }
 
 function transformMergedQueryResults(
-  queryResults: AquariusQueryResult[],
-  query: SearchQuery
+  queryResults: QueryResult[],
+  query: AssetQuery,
+  sort?: AssetQuery['sort']
 ): PagedAssets {
-  const parsedFrom = Number(query.from)
-  const parsedSize = Number(query.size)
-  const from = Number.isFinite(parsedFrom) && parsedFrom > 0 ? parsedFrom : 0
-  const size = Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 21
-  const requestedPage = from > 0 ? from : 1
+  const size = toSize(query.size) || 21
+  const requestedPage = toPage(query.page)
   const pageStart = (requestedPage - 1) * size
   const pageEnd = pageStart + size
   const uniqueResults = new Map<string, Asset>()
@@ -492,10 +416,7 @@ function transformMergedQueryResults(
     })
   })
 
-  const results = sortMergedResults(
-    Array.from(uniqueResults.values()),
-    query.sort
-  )
+  const results = sortMergedResults(Array.from(uniqueResults.values()), sort)
   const rawResultsCount = queryResults.reduce(
     (sum, queryResult) => sum + (queryResult?.results?.length || 0),
     0
@@ -512,87 +433,78 @@ function transformMergedQueryResults(
 
   return {
     results: results.slice(pageStart, pageEnd),
-    page: from + 1,
+    page: requestedPage + 1,
     totalPages: Math.ceil(totalResults / size),
     totalResults,
-    aggregations: queryResults[0]?.aggregations || {}
+    aggregations: {}
   }
 }
 
-async function postMetadataQuery(
+// one query on one node through ocean.js; undefined when it fails
+async function runNodeQuery(
   cacheUri: string,
-  query: SearchQuery,
-  cancelToken: CancelToken
-): Promise<AquariusQueryResult | undefined> {
+  query: NodeSearchQuery,
+  signal?: AbortSignal
+): Promise<QueryResult | undefined> {
   try {
-    const response: AxiosResponse<unknown> = await axios.post(
-      `${cacheUri}/api/aquarius/assets/metadata/query`,
-      { ...query },
-      { cancelToken }
-    )
-    if (!response || response.status !== 200 || !response.data) return
-
-    return getQueryResult(response.data)
+    const result = await ProviderInstance.query(cacheUri, query, signal)
+    return result && Array.isArray(result.results) ? result : undefined
   } catch (error) {
-    if (axios.isCancel(error)) {
-      LoggerInstance.log(error.message)
-    } else {
-      LoggerInstance.error(
-        `Metadata cache query failed for ${cacheUri}: ${error.message}`
-      )
-    }
+    logQueryError(error, `Metadata cache query failed for ${cacheUri}`)
   }
 }
 
+/**
+ * Runs a DDO search on the nodes of `metadataCacheUri` (ocean.js `query`) and merges
+ * their answers.
+ */
 export async function queryMetadata(
-  query: SearchQuery,
+  query: AssetQuery,
   cancelToken: CancelToken
 ): Promise<PagedAssets> {
   const cacheUris = getMetadataCacheUris()
   if (cacheUris.length === 0) return
+  const signal = toAbortSignal(cancelToken)
   const cacheQueries = buildMetadataCacheQueries(cacheUris, query)
   const queryResults = (
     await Promise.all(
       cacheQueries.map(({ cacheUri, query }) =>
-        postMetadataQuery(cacheUri, query, cancelToken)
+        runNodeQuery(cacheUri, query, signal)
       )
     )
-  ).filter((queryResult): queryResult is AquariusQueryResult =>
-    Boolean(queryResult)
-  )
+  ).filter((queryResult): queryResult is QueryResult => Boolean(queryResult))
 
   if (queryResults.length === 0) return
 
   return cacheQueries.length === 1
-    ? transformQueryResult(queryResults[0], query.from, query.size)
-    : transformMergedQueryResults(queryResults, query)
+    ? transformQueryResult(queryResults[0], query.page, query.size)
+    : transformMergedQueryResults(queryResults, query, query.sort)
 }
 
+/**
+ * The DDO of an asset, from the first node of `metadataCacheUri` that has it
+ * (ocean.js `resolveDdo`).
+ */
 export async function getAsset(
   did: string,
   cancelToken: CancelToken
 ): Promise<any> {
   try {
     if (!isValidDid(did)) return
+    const signal = toAbortSignal(cancelToken)
     const cacheUris = getMetadataCacheUris()
     const responses = await Promise.all(
       cacheUris.map(async (cacheUri) => {
         try {
-          const response: AxiosResponse<any> = await axios.get(
-            `${cacheUri}/api/aquarius/assets/ddo/${did}`,
-            { cancelToken }
+          return (
+            (await ProviderInstance.resolveDdo(cacheUri, did, signal)) ||
+            undefined
           )
-          return response?.status === 200 && response?.data
-            ? response.data
-            : undefined
         } catch (error) {
-          if (axios.isCancel(error)) {
-            LoggerInstance.log(error.message)
-          } else {
-            LoggerInstance.error(
-              `Metadata cache asset lookup failed for ${cacheUri}: ${error.message}`
-            )
-          }
+          logQueryError(
+            error,
+            `Metadata cache asset lookup failed for ${cacheUri}`
+          )
         }
       })
     )
@@ -602,11 +514,7 @@ export async function getAsset(
     const data = { ...responseData }
     return data
   } catch (error) {
-    if (axios.isCancel(error)) {
-      LoggerInstance.log(error.message)
-    } else {
-      LoggerInstance.error(error.message)
-    }
+    logQueryError(error, 'Asset lookup failed')
   }
 }
 
@@ -621,20 +529,46 @@ export async function getAssetsFromDids(
     const orderedDDOListByDIDList: Asset[] = []
     const baseQueryparams = {
       chainIds,
-      filters: [getFilterTerm('_id', didList)],
-      ignorePurgatory: true
+      filter: { ids: didList },
+      ignorePurgatory: true,
+      size: Math.max(didList.length, 1)
     } as BaseQueryParams
     const query = generateBaseQuery(baseQueryparams)
     const result = await queryMetadata(query, cancelToken)
 
     didList.forEach((did: string) => {
-      const ddo = result.results.find((ddo: Asset) => ddo.id === did)
+      const ddo = result?.results?.find((ddo: Asset) => ddo.id === did)
       if (ddo) orderedDDOListByDIDList.push(ddo)
     })
     return orderedDDOListByDIDList
   } catch (error) {
     LoggerInstance.error(error.message)
   }
+}
+
+// the three searches for the datasets that can run an algorithm: datasets that trust
+// it, datasets that trust all algorithms, datasets that trust all publishers
+function getTrustingDatasetQueries(
+  algorithmId: string,
+  serviceId: string,
+  datasetChainId?: number
+): AssetQuery[] {
+  const sortOptions = {
+    sortBy: SortTermOptions.Created,
+    sortDirection: SortDirectionOptions.Descending
+  }
+  const trustFilters: AssetFilter[] = [
+    { trustedAlgorithm: { did: algorithmId, serviceId } },
+    { trustedAlgorithm: { did: '*', serviceId: '*' } },
+    { trustedAlgorithmPublisher: '*' }
+  ]
+  return trustFilters.map((trustFilter) =>
+    generateBaseQuery({
+      chainIds: [datasetChainId],
+      filter: { types: ['dataset'], ...trustFilter },
+      sortOptions
+    } as BaseQueryParams)
+  )
 }
 
 export async function getAlgorithmDatasetsForCompute(
@@ -646,69 +580,11 @@ export async function getAlgorithmDatasetsForCompute(
   cancelToken?: CancelToken,
   tokenSymbolMap?: Record<string, string>
 ): Promise<AssetSelectionAsset[]> {
-  const baseQueryParams = {
-    chainIds: [datasetChainId],
-    filters: [
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.did.keyword':
-            algorithmId
-        }
-      },
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.serviceId.keyword':
-            serviceId
-        }
-      }
-    ],
-    sortOptions: {
-      sortBy: SortTermOptions.Created,
-      sortDirection: SortDirectionOptions.Descending
-    }
-  } as BaseQueryParams
-
-  const baseQueryParams2 = {
-    chainIds: [datasetChainId],
-    filters: [
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.did.keyword':
-            '*'
-        }
-      },
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.serviceId.keyword':
-            '*'
-        }
-      }
-    ],
-    sortOptions: {
-      sortBy: SortTermOptions.Created,
-      sortDirection: SortDirectionOptions.Descending
-    }
-  } as BaseQueryParams
-
-  const baseQueryParams3 = {
-    chainIds: [datasetChainId],
-    filters: [
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithmPublishers.keyword':
-            '*'
-        }
-      }
-    ],
-    sortOptions: {
-      sortBy: SortTermOptions.Created,
-      sortDirection: SortDirectionOptions.Descending
-    }
-  } as BaseQueryParams
-
-  const query = generateBaseQuery(baseQueryParams)
-  const query2 = generateBaseQuery(baseQueryParams2)
-  const query3 = generateBaseQuery(baseQueryParams3)
+  const [query, query2, query3] = getTrustingDatasetQueries(
+    algorithmId,
+    serviceId,
+    datasetChainId
+  )
   const [res1, res2, res3] = await Promise.all([
     queryMetadata(query, cancelToken),
     queryMetadata(query2, cancelToken),
@@ -825,69 +701,11 @@ export async function getAlgorithmDatasetsForComputeSelection(
   tokenSymbolMap?: Record<string, string>,
   algorithmAsset?: Asset
 ): Promise<AssetSelectionAsset[]> {
-  const baseQueryParams = {
-    chainIds: [datasetChainId],
-    filters: [
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.did.keyword':
-            algorithmId
-        }
-      },
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.serviceId.keyword':
-            serviceId
-        }
-      }
-    ],
-    sortOptions: {
-      sortBy: SortTermOptions.Created,
-      sortDirection: SortDirectionOptions.Descending
-    }
-  } as BaseQueryParams
-
-  const baseQueryParams2 = {
-    chainIds: [datasetChainId],
-    filters: [
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.did.keyword':
-            '*'
-        }
-      },
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithms.serviceId.keyword':
-            '*'
-        }
-      }
-    ],
-    sortOptions: {
-      sortBy: SortTermOptions.Created,
-      sortDirection: SortDirectionOptions.Descending
-    }
-  } as BaseQueryParams
-
-  const baseQueryParams3 = {
-    chainIds: [datasetChainId],
-    filters: [
-      {
-        term: {
-          'credentialSubject.services.compute.publisherTrustedAlgorithmPublishers.keyword':
-            '*'
-        }
-      }
-    ],
-    sortOptions: {
-      sortBy: SortTermOptions.Created,
-      sortDirection: SortDirectionOptions.Descending
-    }
-  } as BaseQueryParams
-
-  const query = generateBaseQuery(baseQueryParams)
-  const query2 = generateBaseQuery(baseQueryParams2)
-  const query3 = generateBaseQuery(baseQueryParams3)
+  const [query, query2, query3] = getTrustingDatasetQueries(
+    algorithmId,
+    serviceId,
+    datasetChainId
+  )
   const [res1, res2, res3] = await Promise.all([
     queryMetadata(query, cancelToken),
     queryMetadata(query2, cancelToken),
@@ -985,33 +803,20 @@ export async function getPublishedAssets(
           selectedBlockchainChainIds.includes(chainId)
         )
       : chainIds
-  const filters: FilterTerm[] = []
-  filters.push(
-    getFilterTerm('indexedMetadata.nft.owner', accountId.toLowerCase())
-  )
-  if (filtersList) {
-    parseFilters(filtersList, filterSets).forEach((term) => filters.push(term))
-  }
   const baseQueryParams = {
     chainIds: effectiveChainIds,
-    filters,
+    filter: {
+      ...parseFilters(filtersList, filterSets),
+      owners: [accountId.toLowerCase()]
+    },
     sortOptions: {
       sortBy: SortTermOptions.Created,
       sortDirection: SortDirectionOptions.Descending
     },
-    aggs: {
-      totalOrders: {
-        sum: {
-          field: SortTermOptions.Orders
-        }
-      }
-    },
     ignorePurgatory,
     ignoreState,
-    esPaginationOptions: {
-      from: page || 0,
-      size: 9
-    }
+    page: page || 1,
+    size: 9
   } as BaseQueryParams
 
   const query = generateBaseQuery(baseQueryParams)
@@ -1019,11 +824,7 @@ export async function getPublishedAssets(
     const result = await queryMetadata(query, cancelToken)
     return result
   } catch (error) {
-    if (axios.isCancel(error)) {
-      LoggerInstance.log(error.message)
-    } else {
-      LoggerInstance.error(error.message)
-    }
+    logQueryError(error, 'Published assets query failed')
   }
 }
 
@@ -1281,32 +1082,63 @@ export async function getUserSalesAndRevenue(
   }
 }
 
+// the orders of an account: as consumer, or as payer with `filterTerm` 'payer.keyword'
 export async function getUserOrders(
   accountId: string,
   cancelToken: CancelToken,
   page?: number,
   filterTerm?: string
 ): Promise<PagedAssets> {
-  const filters: FilterTerm[] = []
-  const filterTermKeyword = filterTerm || 'consumer.keyword'
-  filters.push(getFilterTerm(filterTermKeyword, accountId))
-  const baseQueryparams = {
-    filters,
-    ignorePurgatory: true,
-    esPaginationOptions: {
-      from: page || 0,
-      size: 1000
-    }
-  } as BaseQueryParams
-  const query = generateBaseQuery(baseQueryparams, 'order', true)
+  // without an account there is no consumer/payer to filter on: an empty
+  // filter is rejected by the node, so skip the request entirely
+  if (!accountId) return
+  const size = DEFAULT_PAGE_SIZE
+  const requestedPage = toPage(page)
+  // the node reads the first MAX_RESULT_WINDOW orders at most
+  if (requestedPage * size > MAX_RESULT_WINDOW) return
+  const filter = filterTerm?.startsWith('payer')
+    ? { payer: accountId }
+    : { consumer: accountId }
+  const query: NodeSearchQuery = {
+    type: 'orders',
+    filter,
+    page: requestedPage,
+    size
+  }
   try {
-    return queryMetadata(query, cancelToken)
-  } catch (error) {
-    if (axios.isCancel(error)) {
-      LoggerInstance.log(error.message)
-    } else {
-      LoggerInstance.error(error.message)
+    const cacheUris = getMetadataCacheUris()
+    if (cacheUris.length === 0) return
+    const signal = toAbortSignal(cancelToken)
+    const queryResults = (
+      await Promise.all(
+        cacheUris.map((cacheUri) => runNodeQuery(cacheUri, query, signal))
+      )
+    ).filter((queryResult): queryResult is QueryResult => Boolean(queryResult))
+    if (queryResults.length === 0) return
+
+    // nodes that index the same chain answer the same orders
+    const uniqueOrders = new Map<string, any>()
+    queryResults
+      .flatMap((queryResult) => queryResult.results)
+      .forEach((order, index) =>
+        uniqueOrders.set(order?.orderId || order?.id || `${index}`, order)
+      )
+    const results = Array.from(uniqueOrders.values())
+    const totalResults = Math.max(
+      ...queryResults.map((queryResult) => queryResult.totalResults || 0)
+    )
+    return {
+      results,
+      page: requestedPage + 1,
+      totalPages: Math.min(
+        Math.ceil(totalResults / size),
+        Math.floor(MAX_RESULT_WINDOW / size)
+      ),
+      totalResults,
+      aggregations: {}
     }
+  } catch (error) {
+    logQueryError(error, 'User orders query failed')
   }
 }
 
@@ -1334,28 +1166,16 @@ export async function getDownloadAssets(
     return { downloadedAssets: [], totalResults: 0 }
   }
 
-  const filters: FilterTerm[] = []
-  filters.push(
-    getFilterTerm(
-      'credentialSubject.services.datatokenAddress.keyword',
-      uniqueDatatokens
-    )
-  )
-  filters.push({
-    exists: {
-      field: 'indexedMetadata'
-    }
-  })
-  filters.push(getFilterTerm('credentialSubject.services.type', 'access'))
   const baseQueryparams = {
     chainIds,
-    filters,
+    filter: {
+      datatokenAddresses: uniqueDatatokens,
+      serviceTypes: ['access'],
+      indexedOnly: true
+    },
     ignorePurgatory: true,
     ignoreState,
-    esPaginationOptions: {
-      from: 0,
-      size: uniqueDatatokens.length
-    }
+    size: uniqueDatatokens.length
   } as BaseQueryParams
   const query = generateBaseQuery(baseQueryparams)
   try {
@@ -1448,51 +1268,31 @@ export async function getTagsList(
   chainIds: number[],
   cancelToken: CancelToken
 ): Promise<string[]> {
-  const baseQueryParams = {
-    chainIds,
-    esPaginationOptions: { from: 0, size: 0 }
-  } as BaseQueryParams
-  const query = {
-    ...generateBaseQuery(baseQueryParams),
-    aggs: {
-      tags: {
-        terms: {
-          field: 'credentialSubject.metadata.tags.keyword',
-          size: 1000
-        }
-      }
-    }
-  }
+  const { filter } = generateBaseQuery({ chainIds } as BaseQueryParams)
+  const query: NodeSearchQuery = { type: 'tags', filter, size: 1000 }
 
   try {
+    const signal = toAbortSignal(cancelToken)
     const queryResults = (
       await Promise.all(
         getMetadataCacheUris().map((cacheUri) =>
-          postMetadataQuery(cacheUri, query, cancelToken)
+          runNodeQuery(cacheUri, query, signal)
         )
       )
-    ).filter((queryResult): queryResult is AquariusQueryResult =>
-      Boolean(queryResult)
-    )
+    ).filter((queryResult): queryResult is QueryResult => Boolean(queryResult))
 
     if (queryResults.length === 0) {
       return []
     }
     const tagsSet: Set<string> = new Set()
     queryResults.forEach((items) => {
-      items.results?.forEach((item) => {
-        item.credentialSubject.metadata.tags
-          .filter((tag: string) => tag !== '')
-          .forEach((tag: string) => tagsSet.add(tag))
+      items.results?.forEach((item: { tag?: string }) => {
+        if (item?.tag) tagsSet.add(item.tag)
       })
     })
     const uniqueTagsList = Array.from(tagsSet).sort()
     return uniqueTagsList
   } catch (error) {
-    if (axios.isCancel(error)) {
-      LoggerInstance.log(error.message)
-    } else {
-      LoggerInstance.error(error.message)
-    }
+    logQueryError(error, 'Tags query failed')
   }
 }
