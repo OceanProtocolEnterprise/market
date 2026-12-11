@@ -224,6 +224,16 @@ describe('@utils/aquarius', () => {
     expect(queryMock).not.toHaveBeenCalled()
   })
 
+  test('getUserOrders skips the request when no account is given', async () => {
+    queryMock.mockResolvedValue({
+      results: [{ orderId: '0x1' }],
+      totalResults: 1
+    })
+    expect(await getUserOrders(undefined, undefined, 1)).toBeUndefined()
+    expect(await getUserOrders('', undefined, 1)).toBeUndefined()
+    expect(queryMock).not.toHaveBeenCalled()
+  })
+
   test('getTagsList reads the tags answer of the node', async () => {
     queryMock.mockResolvedValue({
       results: [

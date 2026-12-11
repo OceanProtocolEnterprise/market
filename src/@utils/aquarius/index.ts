@@ -1089,6 +1089,9 @@ export async function getUserOrders(
   page?: number,
   filterTerm?: string
 ): Promise<PagedAssets> {
+  // without an account there is no consumer/payer to filter on: an empty
+  // filter is rejected by the node, so skip the request entirely
+  if (!accountId) return
   const size = DEFAULT_PAGE_SIZE
   const requestedPage = toPage(page)
   // the node reads the first MAX_RESULT_WINDOW orders at most
