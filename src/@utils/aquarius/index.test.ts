@@ -28,6 +28,13 @@ jest.mock('@oceanprotocol/lib', () => ({
   ProviderInstance: { query: jest.fn(), resolveDdo: jest.fn() }
 }))
 
+jest.mock('../../../app.config.cjs', () => ({
+  ...jest.requireActual('../../../app.config.cjs'),
+  metadataCacheUri: ['https://node-a.example.com'],
+  nodeUriIndex: ['https://node-a.example.com']
+}))
+
+const appConfig = jest.requireMock('../../../app.config.cjs')
 const queryMock = ProviderInstance.query as jest.Mock
 const resolveDdoMock = ProviderInstance.resolveDdo as jest.Mock
 const cacheUris = (
@@ -179,6 +186,110 @@ describe('@utils/aquarius', () => {
     expect(sentQuery).not.toHaveProperty('from')
     expect(result.results).toStrictEqual([asset])
     expect(result.totalResults).toBe(42)
+  })
+
+  test('generateBaseQuery keeps an empty chain selection as match-none', () => {
+    expect(generateBaseQuery({ chainIds: [] }).filter.chainIds).toStrictEqual(
+      []
+    )
+    expect(generateBaseQuery({}).filter).not.toHaveProperty('chainIds')
+  })
+
+  test('queryMetadata skips pages beyond the result window', async () => {
+    const result = await queryMetadata(
+      generateBaseQuery({ page: 101, size: 100 }),
+      undefined
+    )
+    expect(queryMock).not.toHaveBeenCalled()
+    expect(result.results).toStrictEqual([])
+    expect(result.totalPages).toBe(0)
+
+    queryMock.mockResolvedValue({ results: [], totalResults: 50000 })
+    const lastPage = await queryMetadata(
+      generateBaseQuery({ page: 100, size: 100 }),
+      undefined
+    )
+    expect(queryMock).toHaveBeenCalled()
+    expect(lastPage.totalPages).toBe(100)
+  })
+
+  describe('with two caches', () => {
+    const nodeA = 'https://node-a.example.com'
+    const nodeB = 'https://node-b.example.com'
+    const asset = (id: string, datetime: string) =>
+      ({ id, indexedMetadata: { event: { datetime } } } as Asset)
+    const rowsByNode = {
+      [nodeA]: [
+        asset('a1', '2026-01-06T00:00:00.000Z'),
+        asset('a2', '2026-01-04T00:00:00.000Z'),
+        asset('a3', '2026-01-02T00:00:00.000Z')
+      ],
+      [nodeB]: [
+        asset('b1', '2026-01-05T00:00:00.000Z'),
+        asset('b2', '2026-01-03T00:00:00.000Z'),
+        asset('b3', '2026-01-01T00:00:00.000Z')
+      ]
+    }
+
+    beforeEach(() => {
+      appConfig.metadataCacheUri = [nodeA, nodeB]
+      appConfig.nodeUriIndex = [nodeA, nodeB]
+      queryMock.mockImplementation(async (uri: string) => ({
+        results: rowsByNode[uri],
+        totalResults: rowsByNode[uri].length
+      }))
+    })
+
+    afterEach(() => {
+      appConfig.metadataCacheUri = [nodeA]
+      appConfig.nodeUriIndex = [nodeA]
+    })
+
+    test('queryMetadata merges and pages the sorted rows', async () => {
+      const result = await queryMetadata(
+        generateBaseQuery({
+          page: 2,
+          size: 2,
+          sortOptions: { sortBy: SortTermOptions.Created }
+        }),
+        undefined
+      )
+
+      const sentQueries = queryMock.mock.calls.map(([, query]) => query)
+      expect(sentQueries.map(({ page, size }) => [page, size])).toStrictEqual([
+        [1, 4],
+        [1, 4]
+      ])
+      expect(result.results.map(({ id }) => id)).toStrictEqual(['a2', 'b2'])
+      expect(result.totalResults).toBe(6)
+      expect(result.totalPages).toBe(3)
+    })
+
+    test('queryMetadata keeps each node ranking for relevance', async () => {
+      const result = await queryMetadata(
+        generateBaseQuery({
+          size: 4,
+          sortOptions: { sortBy: SortTermOptions.Relevance }
+        }),
+        undefined
+      )
+      expect(result.results.map(({ id }) => id)).toStrictEqual([
+        'a1',
+        'b1',
+        'a2',
+        'b2'
+      ])
+    })
+
+    test('getUserOrders counts orders that several nodes return once', async () => {
+      queryMock.mockResolvedValue({
+        results: [{ orderId: '0x1' }, { orderId: '0x2' }],
+        totalResults: 2
+      })
+      const orders = await getUserOrders('0xabc', undefined, 1)
+      expect(orders.results).toHaveLength(2)
+      expect(orders.totalResults).toBe(2)
+    })
   })
 
   test('queryMetadata returns undefined when every node fails', async () => {

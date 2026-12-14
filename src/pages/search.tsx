@@ -2,7 +2,7 @@ import { ReactElement, useState } from 'react'
 import Search from '../components/Search'
 import Page from '@shared/Page'
 import { accountTruncate } from '@utils/wallet'
-import { MAXIMUM_NUMBER_OF_PAGES_WITH_RESULTS } from '@utils/aquarius'
+import { MAX_RESULT_WINDOW } from '@utils/aquarius'
 import { useRouter } from 'next/router'
 import { isAddress } from 'ethers'
 
@@ -11,7 +11,7 @@ export default function PageSearch(): ReactElement {
   const parsed = router.query
   const { text, owner, tags, categories } = parsed
   const [totalResults, setTotalResults] = useState<number>()
-  const [totalPagesNumber, setTotalPagesNumber] = useState<number>()
+  const [, setTotalPagesNumber] = useState<number>()
 
   const isETHAddress = isAddress(text as string)
   const searchValue =
@@ -36,15 +36,14 @@ export default function PageSearch(): ReactElement {
   return (
     <Page
       title={
-        totalPagesNumber > MAXIMUM_NUMBER_OF_PAGES_WITH_RESULTS
+        totalResults > MAX_RESULT_WINDOW
           ? `>10000 results ${
               searchValue && searchValue !== ' ' ? `for ${searchValue}` : ''
             }`
           : title
       }
       description={
-        totalPagesNumber &&
-        totalPagesNumber > MAXIMUM_NUMBER_OF_PAGES_WITH_RESULTS
+        totalResults > MAX_RESULT_WINDOW
           ? '**Results displayed are limited to the first 10k, please refine your search.**'
           : undefined
       }

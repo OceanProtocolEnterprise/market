@@ -14,7 +14,7 @@
   - [Local components with Barge](#local-components-with-barge)
 - [🦑 Environment variables](#-environment-variables)
 - [🦀 Data Sources](#-data-sources)
-  - [Aquarius](#aquarius)
+  - [Ocean Node](#ocean-node)
   - [Ocean Protocol Subgraph](#ocean-protocol-subgraph)
   - [ENS](#ens)
   - [Purgatory](#purgatory)
@@ -117,33 +117,31 @@ All displayed data in the app is presented around the concept of one asset, whic
 
 All this data then comes from multiple sources:
 
-### Aquarius
+### Ocean Node
 
-All initial assets and their metadata (DDO) is retrieved client-side on run-time from the [Aquarius](https://github.com/oceanprotocol/aquarius) instance, defined in `app.config.cjs`. All app calls to Aquarius are done with 2 internal methods which mimic the same methods in ocean.js, but allow us:
+All initial assets and their metadata (DDO) are retrieved client-side at runtime from the [Ocean Node](https://github.com/oceanprotocol/ocean-node) instances defined as `metadataCacheUri` in `app.config.cjs`. The app queries them through ocean.js (`ProviderInstance.query` and `ProviderInstance.resolveDdo`), wrapped by the helpers in `src/@utils/aquarius`, which:
 
-- to cancel requests when components get unmounted in combination with [axios](https://github.com/axios/axios)
-- hit Aquarius as early as possible without relying on any ocean.js initialization
+- cancel requests when components get unmounted, in combination with [axios](https://github.com/axios/axios) cancel tokens
+- add the market defaults (chains, purgatory, dataspace, whitelist, indexed nodes) to every search
+- merge the answers when several nodes are configured
 
-Aquarius runs Elasticsearch under the hood so its stored metadata can be queried with [Elasticsearch queries](https://www.elastic.co/guide/en/elasticsearch/reference/current/full-text-queries.html) like so:
+Searches use the typed asset filter of Ocean Node. Build one with `generateBaseQuery` and run it with `queryMetadata`:
 
 ```tsx
-import { QueryResult } from '@oceanprotocol/lib/dist/node/metadatacache/MetadataCache'
-import { queryMetadata } from '@utils/aquarius'
+import { generateBaseQuery, queryMetadata } from '@utils/aquarius'
+import { SortTermOptions } from 'src/@types/aquarius/SearchQuery'
 
-const queryLatest = {
-  query: {
-    // https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl-query-string-query.html
-    query_string: { query: `-isInPurgatory:true` }
-  },
-  sort: { created: 'desc' }
-}
+const query = generateBaseQuery({
+  chainIds: [11155111],
+  filter: { types: ['dataset'] },
+  sortOptions: { sortBy: SortTermOptions.Created },
+  size: 9
+})
 
 function Component() {
-  const { appConfig } = useMarketMetadata()
-  const [result, setResult] = useState<QueryResult>()
+  const [result, setResult] = useState<PagedAssets>()
 
   useEffect(() => {
-    if (!appConfig.metadataCacheUri) return
     const source = axios.CancelToken.source()
 
     async function init() {
@@ -155,13 +153,13 @@ function Component() {
     return () => {
       source.cancel()
     }
-  }, [appConfig.metadataCacheUri, query])
+  }, [])
 
-  return <div>{result}</div>
+  return <div>{result?.totalResults}</div>
 }
 ```
 
-For components within a single asset view the `useAsset()` hook can be used, which in the background gets the respective metadata from Aquarius.
+For components within a single asset view the `useAsset()` hook can be used, which in the background gets the respective metadata from Ocean Node.
 
 ```tsx
 import { useAsset } from '@context/Asset'
@@ -174,7 +172,7 @@ function Component() {
 
 ### Ocean Protocol Subgraph
 
-Most financial data in the market is retrieved with GraphQL from [our own subgraph](https://github.com/oceanprotocol/ocean-subgraph), rendered on top of the initial data coming from Aquarius.
+Most financial data in the market is retrieved with GraphQL from [our own subgraph](https://github.com/oceanprotocol/ocean-subgraph), rendered on top of the initial data coming from Ocean Node.
 
 The app has [Urql Client](https://formidable.com/open-source/urql/docs/basics/react-preact/) setup to query the respective subgraph based on network. In any component this client can be used like so:
 

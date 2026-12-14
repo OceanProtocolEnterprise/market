@@ -85,6 +85,13 @@ function nonEmpty<T>(values?: T[]): T[] | undefined {
   return values?.length > 0 ? values : undefined
 }
 
+function getTotalPages(totalResults: number, size: number): number {
+  return Math.min(
+    Math.ceil(totalResults / size),
+    Math.floor(MAX_RESULT_WINDOW / size)
+  )
+}
+
 /**
  * The asset filters of the market filter panel (search page, profile).
  * @returns the node filters for the selected values; unset filters are left out
@@ -174,14 +181,14 @@ export function generateBaseQuery(
     callerFilter.serviceEndpoints ??
     (allNode ? undefined : nonEmpty<string>(nodeUriIndex))
 
-  const chainIds = (baseQueryParams.chainIds || [])
-    .map(Number)
+  const chainIds = baseQueryParams.chainIds
+    ?.map(Number)
     .filter((chainId) => Number.isInteger(chainId))
 
   const filter: AssetFilter = {
     versions: [DDO_VERSION],
     ...callerFilter,
-    ...(chainIds.length > 0 ? { chainIds } : {}),
+    ...(chainIds ? { chainIds } : {}),
     ...(baseQueryParams.ignorePurgatory ? { includePurgatory: true } : {}),
     ...(baseQueryParams.ignoreState ? { includeUnlisted: true } : {}),
     ...(allowDynamicPricing === 'true'
@@ -225,7 +232,7 @@ function transformQueryResult(
   return {
     results: queryResult.results,
     page: normalizedFrom + 1,
-    totalPages: Math.ceil(totalResults / normalizedSize),
+    totalPages: getTotalPages(totalResults, normalizedSize),
     totalResults,
     aggregations: {}
   }
@@ -353,10 +360,10 @@ function getSortValue(asset: Asset, path: string): string | number | undefined {
     : undefined
 }
 
-// the asset field that each sort key of the node orders by
-const SORT_PATHS: Record<SortBy, string> = {
+type FieldSortBy = Exclude<SortBy, 'relevance'>
+
+const SORT_PATHS: Record<FieldSortBy, string> = {
   created: SortTermOptions.Created,
-  relevance: SortTermOptions.Created,
   orders: SortTermOptions.Orders,
   price: SortTermOptions.Price,
   tokenSymbol: SortTermOptions.TokenSymbol
@@ -364,9 +371,9 @@ const SORT_PATHS: Record<SortBy, string> = {
 
 function getMergedSortValue(
   asset: Asset,
-  by: SortBy
+  by: FieldSortBy
 ): string | number | undefined {
-  if (by === 'created' || by === 'relevance') {
+  if (by === 'created') {
     return (
       asset?.indexedMetadata?.event?.datetime ??
       asset?.indexedMetadata?.nft?.created
@@ -380,11 +387,12 @@ export function sortMergedResults(
   results: Asset[],
   sort?: AssetQuery['sort']
 ): Asset[] {
-  if (!sort?.by) return results
+  if (!sort?.by || sort.by === 'relevance') return results
+  const { by } = sort
 
   return [...results].sort((a, b) => {
-    const aValue = getMergedSortValue(a, sort.by)
-    const bValue = getMergedSortValue(b, sort.by)
+    const aValue = getMergedSortValue(a, by)
+    const bValue = getMergedSortValue(b, by)
 
     if (aValue === bValue) return 0
     if (typeof aValue === 'undefined') return 1
@@ -399,6 +407,22 @@ export function sortMergedResults(
   })
 }
 
+// node rankings are not comparable across nodes: alternate each node's ranked rows
+function interleaveResults(queryResults: QueryResult[]): Asset[] {
+  const longest = Math.max(
+    0,
+    ...queryResults.map((queryResult) => queryResult?.results?.length || 0)
+  )
+  const rows: Asset[] = []
+  for (let index = 0; index < longest; index++) {
+    queryResults.forEach((queryResult) => {
+      const asset = queryResult?.results?.[index]
+      if (asset) rows.push(asset)
+    })
+  }
+  return rows
+}
+
 function transformMergedQueryResults(
   queryResults: QueryResult[],
   query: AssetQuery,
@@ -410,17 +434,16 @@ function transformMergedQueryResults(
   const pageEnd = pageStart + size
   const uniqueResults = new Map<string, Asset>()
 
-  queryResults.forEach((queryResult) => {
-    queryResult?.results?.forEach((asset: Asset, index: number) => {
-      uniqueResults.set(asset?.id || `${uniqueResults.size}-${index}`, asset)
-    })
+  const rows =
+    sort?.by === 'relevance'
+      ? interleaveResults(queryResults)
+      : queryResults.flatMap((queryResult) => queryResult?.results || [])
+  rows.forEach((asset: Asset, index: number) => {
+    uniqueResults.set(asset?.id || `row-${index}`, asset)
   })
 
   const results = sortMergedResults(Array.from(uniqueResults.values()), sort)
-  const rawResultsCount = queryResults.reduce(
-    (sum, queryResult) => sum + (queryResult?.results?.length || 0),
-    0
-  )
+  const rawResultsCount = rows.length
   const reportedTotalResults = queryResults.reduce(
     (sum, queryResult) =>
       sum + (queryResult?.totalResults || queryResult?.results?.length || 0),
@@ -434,7 +457,7 @@ function transformMergedQueryResults(
   return {
     results: results.slice(pageStart, pageEnd),
     page: requestedPage + 1,
-    totalPages: Math.ceil(totalResults / size),
+    totalPages: getTotalPages(totalResults, size),
     totalResults,
     aggregations: {}
   }
@@ -464,6 +487,15 @@ export async function queryMetadata(
 ): Promise<PagedAssets> {
   const cacheUris = getMetadataCacheUris()
   if (cacheUris.length === 0) return
+  if (toPage(query.page) * toSize(query.size) > MAX_RESULT_WINDOW) {
+    return {
+      results: [],
+      page: toPage(query.page),
+      totalPages: 0,
+      totalResults: 0,
+      aggregations: {}
+    }
+  }
   const signal = toAbortSignal(cancelToken)
   const cacheQueries = buildMetadataCacheQueries(cacheUris, query)
   const queryResults = (
@@ -1124,16 +1156,21 @@ export async function getUserOrders(
         uniqueOrders.set(order?.orderId || order?.id || `${index}`, order)
       )
     const results = Array.from(uniqueOrders.values())
-    const totalResults = Math.max(
-      ...queryResults.map((queryResult) => queryResult.totalResults || 0)
-    )
+    const isEveryOrderLoaded =
+      requestedPage === 1 &&
+      queryResults.every(
+        (queryResult) =>
+          queryResult.results.length >= (queryResult.totalResults || 0)
+      )
+    const totalResults = isEveryOrderLoaded
+      ? results.length
+      : Math.max(
+          ...queryResults.map((queryResult) => queryResult.totalResults || 0)
+        )
     return {
       results,
       page: requestedPage + 1,
-      totalPages: Math.min(
-        Math.ceil(totalResults / size),
-        Math.floor(MAX_RESULT_WINDOW / size)
-      ),
+      totalPages: getTotalPages(totalResults, size),
       totalResults,
       aggregations: {}
     }

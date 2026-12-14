@@ -54,7 +54,7 @@ function getSearchQuery(
   chainIds: number[],
   text?: string,
   owner?: string,
-  tags?: string,
+  tags?: string | string[],
   page?: string,
   offset?: string,
   sort?: string,
@@ -79,7 +79,7 @@ function getSearchQuery(
       : [State.Active, State.EndOfLife, State.OrderingIsTemporaryDisabled]
 
   if (tags) {
-    filter.tags = [tags]
+    filter.tags = Array.isArray(tags) ? tags : [tags]
   } else {
     // the node matches each word in the name, description, author, tags, owner and
     // datatoken fields, or the whole text as a DID
@@ -123,7 +123,7 @@ export async function getResults(
   params: {
     text?: string
     owner?: string
-    tags?: string
+    tags?: string | string[]
     categories?: string
     page?: string
     offset?: string
