@@ -22,6 +22,7 @@ import {
   PublisherTrustedAlgorithms
 } from 'src/@types/ddo/Service'
 import { AssetExtended } from 'src/@types/AssetExtended'
+import { State } from 'src/@types/ddo/State'
 import { customProviderUrl, nodeUriIndex } from 'app.config.cjs'
 import { getSupportedChainIds } from 'chains.config.cjs'
 import { ServiceComputeOptions } from '@oceanprotocol/ddo-js'
@@ -139,6 +140,7 @@ export function getAlgorithmAllowlistQuery(
     sortOptions: { sortBy: SortTermOptions.Created },
     filter: {
       types: ['algorithm'],
+      nftStates: [State.Active],
       ...(!allAlgosAllowed && Object.keys(allowlist).length > 0
         ? { anyOf: [allowlist] }
         : {})

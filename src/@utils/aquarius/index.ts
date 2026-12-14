@@ -26,6 +26,7 @@ import { isValidDid } from '@utils/ddo'
 import { Filters } from '@context/Filter'
 import { filterSets } from '@components/Search/Filter'
 import { Asset } from 'src/@types/Asset'
+import { State } from 'src/@types/ddo/State'
 import { resolveServiceTokenSymbol } from '@utils/priceToken'
 import {
   CONTAINER_UPDATE_REQUIRED_MESSAGE,
@@ -597,7 +598,7 @@ function getTrustingDatasetQueries(
   return trustFilters.map((trustFilter) =>
     generateBaseQuery({
       chainIds: [datasetChainId],
-      filter: { types: ['dataset'], ...trustFilter },
+      filter: { types: ['dataset'], nftStates: [State.Active], ...trustFilter },
       sortOptions
     } as BaseQueryParams)
   )

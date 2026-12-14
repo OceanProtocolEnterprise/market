@@ -12,9 +12,12 @@ import {
   getAsset,
   getUserOrders,
   getTagsList,
-  toNodeSort
+  toNodeSort,
+  getAlgorithmDatasetsForComputeSelection
 } from '.'
+import { getAlgorithmAllowlistQuery } from '../compute'
 import { Asset } from 'src/@types/Asset'
+import { State } from 'src/@types/ddo/State'
 import {
   metadataCacheUri,
   nodeUriIndex,
@@ -355,5 +358,26 @@ describe('@utils/aquarius', () => {
     })
     expect(await getTagsList([1], undefined)).toStrictEqual(['ai', 'weather'])
     expect(queryMock.mock.calls[0][1].type).toBe('tags')
+  })
+
+  test('the compute wizard offers active datasets only', async () => {
+    queryMock.mockResolvedValue({ results: [], totalResults: 0 })
+    await getAlgorithmDatasetsForComputeSelection(
+      'did:ope:algo',
+      'algo-service',
+      'https://node-a.example.com',
+      '0x0000000000000000000000000000000000000001',
+      11155111
+    )
+    expect(queryMock).toHaveBeenCalledTimes(3)
+    queryMock.mock.calls.forEach(([, query]) => {
+      expect(query.filter.nftStates).toStrictEqual([State.Active])
+    })
+  })
+
+  test('the compute wizard offers active algorithms only', () => {
+    const query = getAlgorithmAllowlistQuery([], [], 11155111, true)
+    expect(query.filter.types).toStrictEqual(['algorithm'])
+    expect(query.filter.nftStates).toStrictEqual([State.Active])
   })
 })
