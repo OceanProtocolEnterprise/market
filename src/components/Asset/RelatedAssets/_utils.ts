@@ -1,39 +1,23 @@
 import { SortTermOptions } from '../../../@types/aquarius/SearchQuery'
 
+// the most sold assets of the same owner or with the same tags, other than this one
 export function generateQuery(
   chainIds: number[],
   nftAddress: string,
   size: number,
   tags?: string[],
   owner?: string
-) {
+): BaseQueryParams {
   return {
     chainIds,
-    esPaginationOptions: {
-      size
-    },
-    nestedQuery: {
-      must_not: {
-        term: { 'nftAddress.keyword': nftAddress }
-      }
-    },
-    filters: [
-      ...(tags
-        ? [
-            {
-              terms: { 'metadata.tags.keyword': tags }
-            }
-          ]
-        : []),
-      ...(owner
-        ? [{ term: { 'indexedMetadata.nft.owner.keyword': owner } }]
-        : [])
-    ],
-    sort: {
-      'indexedMetadata.stats.orders': 'desc'
+    size,
+    filter: {
+      excludeNftAddresses: [nftAddress],
+      ...(tags ? { tags } : {}),
+      ...(owner ? { owners: [owner] } : {})
     },
     sortOptions: {
       sortBy: SortTermOptions.Orders
-    } as SortOptions
-  } as BaseQueryParams
+    }
+  }
 }

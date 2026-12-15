@@ -1,10 +1,6 @@
 import { ReactElement, useCallback, useEffect, useState } from 'react'
 import styles from '../index.module.css'
-import {
-  generateBaseQuery,
-  getFilterTerm,
-  queryMetadata
-} from '@utils/aquarius'
+import { generateBaseQuery, queryMetadata } from '@utils/aquarius'
 import { useCancelToken } from '@hooks/useCancelToken'
 import Tooltip from '@shared/atoms/Tooltip'
 import AssetList from '@shared/AssetList'
@@ -28,8 +24,8 @@ export default function MostViews(): ReactElement {
       const dids = response?.data?.map((x: PageViews) => x.did)
       const assetsWithViews: AssetExtended[] = []
       const baseParams = {
-        esPaginationOptions: { size: 6 },
-        filters: [getFilterTerm('_id', dids)]
+        filter: { ids: dids },
+        size: 6
       } as BaseQueryParams
       const query = generateBaseQuery(baseParams)
       const result = await queryMetadata(query, newCancelToken())
