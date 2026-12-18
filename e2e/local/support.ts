@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test as base, type Page } from '@playwright/test'
 import { Contract, Interface, Wallet, getBytes, parseEther } from 'ethers'
 import { openPage } from '../support/app'
+import { attachConsoleCheck, type ConsoleCheck } from '../support/console-check'
 import { LOCAL_BASE_URL } from '../support/env'
 import { injectWallet, READ_METHODS } from '../support/wallet-bridge'
 import {
@@ -17,9 +18,10 @@ interface Seed {
   genesisHash: string
   fixtureSha256: string
   assets: {
-    free: { did: string }
+    free: { did: string; datatoken: string }
     paid: {
       did: string
+      datatoken: string
       price: string
       quote: string
       fees: { ocean: string; market: string; consumeMarket: string }
@@ -37,6 +39,27 @@ const calls = new Interface([
   'function buyFromDispenserAndOrder((address,uint256,(address,address,uint256,uint8,bytes32,bytes32,uint256,bytes),(address,address,uint256)) o, address d)'
 ])
 
+const same = (a?: string, b?: string) =>
+  Boolean(a && b) && a.toLowerCase() === b.toLowerCase()
+
+function allowedCall({ to, data, value }: Record<string, string>): string {
+  const call = calls.parseTransaction({ data })
+  if (!call || BigInt(value || 0) !== 0n) throw new Error('Transaction denied')
+  const { free, paid } = seed.assets
+  const allowed =
+    call.name === 'approve'
+      ? same(to, seed.contracts.Ocean) &&
+        [free.datatoken, paid.datatoken].some((token) =>
+          same(call.args[0], token)
+        ) &&
+        call.args[1] <= BigInt(paid.quote)
+      : call.name === 'buyFromFreAndOrder'
+      ? same(to, paid.datatoken)
+      : call.name === 'buyFromDispenserAndOrder' && same(to, free.datatoken)
+  if (!allowed) throw new Error(`Transaction denied: ${call.name}`)
+  return call.name
+}
+
 interface LocalWallet {
   address: string
   balance: () => Promise<bigint>
@@ -44,7 +67,27 @@ interface LocalWallet {
   receipts: () => Promise<{ hash: string; status: string }[]>
 }
 
-export const test = base.extend<{ blocked: string[]; wallet: LocalWallet }>({
+export const test = base.extend<{
+  blocked: string[]
+  wallet: LocalWallet
+  consoleErrors: ConsoleCheck
+}>({
+  consoleErrors: [
+    async ({ page }, use, testInfo) => {
+      const check = attachConsoleCheck(page)
+      await use(check)
+      if (testInfo.status === testInfo.expectedStatus) return
+      const problems = check.problems()
+      if (!problems.length) return
+      const text = problems.join('\n')
+      console.log(`browser errors in "${testInfo.title}":\n${text}`)
+      await testInfo.attach('browser-errors', {
+        body: text,
+        contentType: 'text/plain'
+      })
+    },
+    { auto: true }
+  ],
   blocked: [
     async ({ context }, use) => {
       const origins = new Set([LOCAL_BASE_URL, nodeUrl, rpcUrl])
@@ -117,15 +160,14 @@ export const test = base.extend<{ blocked: string[]; wallet: LocalWallet }>({
             const { from, to, data, value } = params[0]
             if (from?.toLowerCase() !== wallet.address.toLowerCase())
               throw new Error('Invalid sender')
+            const name = allowedCall({ to, data, value })
             const tx = await wallet.populateTransaction({ to, data, value })
             await verify()
             const signed = await wallet.signTransaction(tx)
             await verify()
             const hash = await provider.send('eth_sendRawTransaction', [signed])
             hashes.push(hash)
-            transactions.push(
-              calls.parseTransaction({ data })?.name || 'unknown'
-            )
+            transactions.push(name)
             return hash
           }
           throw new Error('Wallet method is not allowed')

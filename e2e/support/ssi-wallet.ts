@@ -16,7 +16,7 @@ export async function keepSsiSessionInMemory(
   await page.addInitScript(
     ({ origin, keys }) => {
       if (window !== window.top || location.origin !== origin) return
-      // Keeps SSI session keys in the current document during the normal wallet flow.
+      // Keeps SSI session keys in memory
       const current = new Map<string, string>()
       const { getItem, setItem, removeItem } = Storage.prototype
       Storage.prototype.getItem = function (key) {

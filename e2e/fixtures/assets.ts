@@ -11,7 +11,7 @@ export interface FixtureAsset {
   title: string
   type: 'dataset' | 'algorithm'
   priceLabel: string
-  // Access duration in seconds. Zero grants permanent access.
+  // Access duration in seconds
   timeoutSeconds: number
 }
 

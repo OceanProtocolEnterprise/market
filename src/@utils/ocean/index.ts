@@ -16,11 +16,10 @@ export interface ConfigEnterprise extends Config {
 }
 
 /**
-  This function takes a Config object as an input and returns a new sanitized Config object
-  The new Config object has the same properties as the input object, but with some values replaced by environment variables if they exist
-  Also adds missing contract addresses deployed when running barge locally
+  This function takes a Config object as an input and returns the development overrides for it
+  The values come from environment variables where they exist, otherwise from the input config
   @param {Config} config - The input Config object
-  @returns {Config} A new Config object
+  @returns {Partial<ConfigEnterprise>} The development config overrides
 */
 export function sanitizeDevelopmentConfig(
   config: Config

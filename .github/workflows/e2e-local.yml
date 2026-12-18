@@ -2,7 +2,7 @@ name: Market E2E
 
 on:
   push:
-    branches: [mnt/automated-tests, main]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -49,7 +49,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 24
+          node-version: 24.19.0
       - name: Read stack revisions
         id: stack
         run: |
@@ -96,6 +96,8 @@ jobs:
       - name: Show stack logs
         if: failure()
         run: |
+          docker ps -a || true
+          find test-results -name error-context.md -print -exec cat {} \; || true
           cat "$RUNNER_TEMP/barge.log" || true
           docker logs ocean-ocean-contracts-1 2>&1 | sed -E 's/(0x)?[[:xdigit:]]{64}/[redacted]/g' || true
           cat "$RUNNER_TEMP/ocean-node.log" || true

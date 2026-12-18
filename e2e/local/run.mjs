@@ -29,7 +29,7 @@ async function run(command, args, env) {
 }
 
 async function waitForNode() {
-  for (let attempt = 0; attempt < 60; attempt++) {
+  for (let attempt = 0; attempt < 120; attempt++) {
     const response = await fetch(nodeUrl, {
       redirect: 'error',
       signal: AbortSignal.timeout(1000)

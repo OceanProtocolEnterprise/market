@@ -94,7 +94,7 @@ test.describe('pagination and sort', () => {
       )
       .toEqual(expectedPage2)
 
-    // Checks the current descending order against the node while staying on the same page.
+    // Compares the descending order with the node
     const response = await request.post(
       new URL('/api/query', FIXTURE_NODE_URL).href,
       {

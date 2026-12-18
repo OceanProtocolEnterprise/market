@@ -219,7 +219,6 @@ export async function seed({
       nodeUrl,
       publisher
     )
-    // Routes indexer decryption through the node peer ID.
     const metadata = await (
       await nftContract.setMetadata(
         nftAddress,
