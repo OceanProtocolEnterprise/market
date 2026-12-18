@@ -1,0 +1,103 @@
+name: Market E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  npm_config_legacy_peer_deps: 'true'
+
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run pregenerate
+      - run: npm run lint
+      - run: npm run type-check
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+        timeout-minutes: 18
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report/
+
+  local-flows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.19.0
+      - name: Read stack revisions
+        id: stack
+        run: |
+          node -e "const {bargeCommit, nodeCommit} = require('./e2e/local/constants.cjs'); console.log('barge=' + bargeCommit); console.log('node=' + nodeCommit)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          repository: oceanprotocol/barge
+          path: .stack/barge
+          ref: ${{ steps.stack.outputs.barge }}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          repository: OceanProtocolEnterprise/ocean-node
+          path: .stack/ocean-node
+          ref: ${{ steps.stack.outputs.node }}
+      - name: Move stack sources outside Market
+        run: mv .stack "$RUNNER_TEMP/market-stack"
+      - name: Build Enterprise Ocean Node
+        working-directory: ${{ runner.temp }}/market-stack/ocean-node
+        env:
+          npm_config_legacy_peer_deps: 'false'
+        timeout-minutes: 10
+        run: |
+          npm ci
+          npm run build
+          echo "NODE24_BIN=$(dirname "$(command -v node)")" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Start stock Barge
+        timeout-minutes: 8
+        run: BARGE_LOG="$RUNNER_TEMP/barge.log" bash e2e/local/start-barge.sh "$RUNNER_TEMP/market-stack/barge"
+      - name: Start Ocean Node and run local flows
+        timeout-minutes: 20
+        run: |
+          (
+            export PATH="$NODE24_BIN:$PATH"
+            node e2e/local/start-node.mjs "$RUNNER_TEMP/market-stack/ocean-node"
+          ) > "$RUNNER_TEMP/ocean-node.log" 2>&1 &
+          npm run test:e2e:local
+      - name: Show stack logs
+        if: failure()
+        run: |
+          docker ps -a || true
+          find test-results -name error-context.md -print -exec cat {} \; || true
+          cat "$RUNNER_TEMP/barge.log" || true
+          docker logs ocean-ocean-contracts-1 2>&1 | sed -E 's/(0x)?[[:xdigit:]]{64}/[redacted]/g' || true
+          cat "$RUNNER_TEMP/ocean-node.log" || true

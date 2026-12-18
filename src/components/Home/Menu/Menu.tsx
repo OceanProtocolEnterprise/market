@@ -16,7 +16,7 @@ export default function Menu(): ReactElement {
   const canAccessWalletControls = !authEnabled || isAuthenticated
 
   return (
-    <nav className={styles.menu}>
+    <nav className={styles.menu} data-testid="header-menu">
       <Link href="/" className={styles.logo}>
         <Logo />
       </Link>

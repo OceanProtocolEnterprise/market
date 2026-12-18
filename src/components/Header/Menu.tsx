@@ -97,7 +97,7 @@ export default function Menu(): ReactElement {
   }
 
   return (
-    <nav className={styles.menu}>
+    <nav className={styles.menu} data-testid="header-menu">
       <div className={styles.container}>
         <Link href="/" className={styles.logo}>
           <Logo />

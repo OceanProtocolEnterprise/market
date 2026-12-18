@@ -30,8 +30,15 @@ export default function AssetTeaser({
   const { orders } = asset.indexedMetadata.stats[0] || {}
 
   return (
-    <article className={`${styles.teaser} ${styles[type]}`}>
-      <Link href={`/asset/${asset.id}`} className={styles.link}>
+    <article
+      className={`${styles.teaser} ${styles[type]}`}
+      data-testid="asset-teaser"
+    >
+      <Link
+        href={`/asset/${asset.id}`}
+        className={styles.link}
+        data-testid="asset-teaser-link"
+      >
         <aside className={styles.detailLine}>
           <AssetType
             className={styles.assetTypeLabel}

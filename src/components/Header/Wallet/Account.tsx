@@ -23,6 +23,7 @@ const Account = forwardRef<HTMLButtonElement, AccountProps>(
       <div className={styles.wrapper}>
         <button
           type="button"
+          data-testid="wallet-button"
           className={`${styles.button} ${!accountId ? styles.initial : ''}`}
           aria-label={accountId ? 'Account' : 'Wallet menu'}
           ref={ref}

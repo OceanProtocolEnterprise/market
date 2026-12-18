@@ -39,6 +39,18 @@ const ethereumHoodi: Chain = {
   testnet: true
 }
 
+// Development chain (8996). Needs an RPC in NEXT_PUBLIC_NODE_URI_MAP.
+const developmentChain: Chain = {
+  id: 8996,
+  name: 'Development',
+  nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+  rpcUrls: {
+    default: { http: [] },
+    public: { http: [] }
+  },
+  testnet: true
+}
+
 // Custom chains with intentionally configured, approved RPC URLs.
 const customChains: Chain[] = [opSepolia, ethereumHoodi]
 const customChainIds = new Set(customChains.map((chain) => chain.id))
@@ -69,7 +81,7 @@ export const getSupportedChains = (chainIdsSupported: number[]): Chain[] => {
     (chain): chain is Chain => isChain(chain) && !customChainIds.has(chain.id)
   )
 
-  const allChains: Chain[] = [...baseChains, ...customChains]
+  const allChains: Chain[] = [...baseChains, ...customChains, developmentChain]
 
   const rpcMap = getNodeUriMap()
 

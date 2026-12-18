@@ -141,6 +141,7 @@ function HeroSection({
                   ref={searchBarRef}
                   type="search"
                   name="search"
+                  data-testid="search-input"
                   placeholder={placeholder || 'Search'}
                   value={value}
                   onChange={handleChange}
@@ -152,6 +153,7 @@ function HeroSection({
                 <button
                   onClick={handleButtonClick}
                   className={styles.searchButton}
+                  data-testid="search-submit"
                 >
                   <SearchLogo className={styles.searchIcon} />
                 </button>

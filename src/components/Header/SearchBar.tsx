@@ -94,6 +94,7 @@ export default function SearchBar({
           ref={searchBarRef}
           type="search"
           name="search"
+          data-testid="search-input"
           placeholder={placeholder || 'Search'}
           value={value}
           onChange={handleChange}
@@ -102,7 +103,11 @@ export default function SearchBar({
           className={styles.searchInput}
           onKeyPress={handleKeyPress}
         />
-        <button onClick={handleButtonClick} className={styles.searchButton}>
+        <button
+          onClick={handleButtonClick}
+          className={styles.searchButton}
+          data-testid="search-submit"
+        >
           <SearchIcon className={styles.searchIcon} />
         </button>
       </div>
