@@ -31,7 +31,7 @@ export default function Features(): ReactElement {
   ]
 
   return (
-    <section className={styles.featuresSection}>
+    <section className={styles.featuresSection} data-testid="home-features">
       <div className={styles.container}>
         <div className={styles.grid}>
           {features.map((feature, index) => (

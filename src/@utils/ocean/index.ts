@@ -22,21 +22,34 @@ export interface ConfigEnterprise extends Config {
   @param {Config} config - The input Config object
   @returns {Config} A new Config object
 */
-export function sanitizeDevelopmentConfig(config: Config): Config {
+export function sanitizeDevelopmentConfig(
+  config: Config
+): Partial<ConfigEnterprise> {
   const runtimeConfig = getRuntimeConfig()
+  const escrow = runtimeConfig.NEXT_PUBLIC_ESCROW_ADDRESS
+  const startBlock = runtimeConfig.NEXT_PUBLIC_START_BLOCK
   return {
+    ...(escrow && { escrow, escrowAddress: escrow }),
+    ...(startBlock && { startBlock: Number(startBlock) }),
+    EnterpriseFeeCollector:
+      runtimeConfig.NEXT_PUBLIC_ENTERPRISE_FEE_COLLECTOR_ADDRESS ||
+      config.EnterpriseFeeCollector,
+    opfCommunityFeeCollector:
+      runtimeConfig.NEXT_PUBLIC_OPF_COMMUNITY_FEE_COLLECTOR_ADDRESS ||
+      config.opfCommunityFeeCollector,
     nodeUri: config.nodeUri,
     oceanNodeUri: runtimeConfig.NEXT_PUBLIC_PROVIDER_URL || config.oceanNodeUri,
     fixedRateExchangeAddress:
       runtimeConfig.NEXT_PUBLIC_FIXED_RATE_EXCHANGE_ADDRESS,
     dispenserAddress: runtimeConfig.NEXT_PUBLIC_DISPENSER_ADDRESS,
-    oceanTokenAddress: config.oceanTokenAddress,
+    oceanTokenAddress:
+      runtimeConfig.NEXT_PUBLIC_OCEAN_TOKEN_ADDRESS || config.oceanTokenAddress,
     nftFactoryAddress: runtimeConfig.NEXT_PUBLIC_NFT_FACTORY_ADDRESS,
     routerFactoryAddress: runtimeConfig.NEXT_PUBLIC_ROUTER_FACTORY_ADDRESS,
     accessListFactory:
       config.accessListFactory ||
       runtimeConfig.NEXT_PUBLIC_ACCESS_LIST_FACTORY_ADDRESS
-  } as Config
+  }
 }
 
 /**

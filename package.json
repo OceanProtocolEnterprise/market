@@ -16,6 +16,9 @@
     "test": "npm run pregenerate && npm run lint && npm run type-check && npm run jest",
     "jest": "jest -c .jest/jest.config.cjs",
     "jest:watch": "jest -c .jest/jest.config.cjs --watch",
+    "test:e2e": "playwright test --project=readonly --project=wallet-ui",
+    "test:e2e:ui": "playwright test --ui --project=readonly --project=wallet-ui",
+    "test:e2e:local": "node e2e/local/run.mjs",
     "lint": "eslint --ignore-path .gitignore --ext .js --ext .ts --ext .tsx .",
     "lint:fix": "eslint --ignore-path .gitignore --ext .ts,.tsx . --fix",
     "format": "prettier --ignore-path .gitignore './**/*.{css,yml,js,ts,tsx,json}' --write",
@@ -93,6 +96,7 @@
     "yup": "^0.32.11"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@svgr/webpack": "^6.5.1",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "^14.0.0",

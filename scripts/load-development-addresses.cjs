@@ -44,24 +44,31 @@ function updateEnvFile(keyValuePairs) {
   }
 }
 
-const addresses = getLocalAddresses()
+function developmentAddressEnv(addresses) {
+  return Object.fromEntries(
+    Object.entries({
+      NEXT_PUBLIC_NFT_FACTORY_ADDRESS: addresses.ERC721Factory,
+      NEXT_PUBLIC_OPF_COMMUNITY_FEE_COLLECTOR_ADDRESS:
+        addresses.OPFCommunityFeeCollector,
+      NEXT_PUBLIC_FIXED_RATE_EXCHANGE_ADDRESS: addresses.FixedPriceEnterprise,
+      NEXT_PUBLIC_DISPENSER_ADDRESS: addresses.Dispenser,
+      NEXT_PUBLIC_OCEAN_TOKEN_ADDRESS: addresses.Ocean,
+      NEXT_PUBLIC_ROUTER_FACTORY_ADDRESS: addresses.Router,
+      NEXT_PUBLIC_ACCESS_LIST_FACTORY_ADDRESS: addresses.AccessListFactory,
+      NEXT_PUBLIC_ESCROW_ADDRESS: addresses.EnterpriseEscrow,
+      NEXT_PUBLIC_ENTERPRISE_FEE_COLLECTOR_ADDRESS:
+        addresses.EnterpriseFeeCollector,
+      NEXT_PUBLIC_START_BLOCK: addresses.startBlock
+    }).filter(([, value]) => value != null)
+  )
+}
 
-updateEnvFile([
-  { key: 'NEXT_PUBLIC_NFT_FACTORY_ADDRESS', value: addresses.ERC721Factory },
-  {
-    key: 'NEXT_PUBLIC_OPF_COMMUNITY_FEE_COLECTOR',
-    value: addresses.OPFCommunityFeeCollector
-  },
-  {
-    key: 'NEXT_PUBLIC_FIXED_RATE_EXCHANGE_ADDRESS',
-    value: addresses.FixedPrice
-  },
-  { key: 'NEXT_PUBLIC_DISPENSER_ADDRESS', value: addresses.Dispenser },
-  { key: 'NEXT_PUBLIC_OCEAN_TOKEN_ADDRESS', value: addresses.Ocean },
-  { key: 'NEXT_PUBLIC_ROUTER_FACTORY_ADDRESS', value: addresses.Router },
-  {
-    key: 'NEXT_PUBLIC_ACCESS_LIST_FACTORY_ADDRESS',
-    value: addresses.AccessListFactory
-  },
-  { key: 'NEXT_PUBLIC_MARKET_DEVELOPMENT', value: true }
-])
+if (require.main === module) {
+  const env = {
+    ...developmentAddressEnv(getLocalAddresses()),
+    NEXT_PUBLIC_MARKET_DEVELOPMENT: true
+  }
+  updateEnvFile(Object.entries(env).map(([key, value]) => ({ key, value })))
+}
+
+module.exports = { developmentAddressEnv }

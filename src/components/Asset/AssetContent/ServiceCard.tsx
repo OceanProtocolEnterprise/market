@@ -39,6 +39,7 @@ export default function ServiceCard({
 
   return (
     <div
+      data-testid="service-card"
       aria-disabled={!clickable}
       onClick={(e) => {
         if (!clickable) {
@@ -127,6 +128,7 @@ export default function ServiceCard({
       >
         <button
           type="button"
+          data-testid="service-select"
           className={styles.selectButton}
           disabled={!clickable}
           style={{

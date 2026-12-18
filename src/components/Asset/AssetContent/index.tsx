@@ -231,7 +231,7 @@ export default function AssetContent({
             <div className={styles.publisherInfo}>
               <MetaInfo asset={asset} nftPublisher={nftPublisher} />
             </div>
-            <span className={styles.assetName}>
+            <span className={styles.assetName} data-testid="asset-title">
               {asset.credentialSubject?.metadata?.name || ''}
             </span>
             {isInPurgatory === true ? (

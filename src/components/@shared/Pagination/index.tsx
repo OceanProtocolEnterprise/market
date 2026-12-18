@@ -28,7 +28,7 @@ export default function Pagination({
   })
 
   return shouldRenderPagination ? (
-    <div className={styles.paginationWrapper}>
+    <div className={styles.paginationWrapper} data-testid="pagination">
       <button
         type="button"
         className={styles.control}

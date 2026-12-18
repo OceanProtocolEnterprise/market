@@ -75,6 +75,12 @@
       "rules": {
         "@typescript-eslint/no-require-imports": "off"
       }
+    },
+    {
+      "files": ["e2e/**/*.ts"],
+      "rules": {
+        "testing-library/prefer-screen-queries": "off"
+      }
     }
   ]
 }
