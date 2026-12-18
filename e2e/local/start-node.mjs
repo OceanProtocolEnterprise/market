@@ -47,7 +47,7 @@ const child = spawn('npm', ['run', 'start'], {
     FEE_AMOUNT: '{"amount":0,"unit":"MB"}',
     SKIP_FEE_TOKEN_VALIDATION: 'true',
     DB_TYPE: 'elasticsearch',
-    DB_URL: process.env.BARGE_DB_URL || 'http://127.0.0.1:9200',
+    DB_URL: 'http://127.0.0.1:9200',
     DB_USERNAME: 'elastic',
     DB_PASSWORD: 'changeme',
     OTEL_SDK_DISABLED: 'true',

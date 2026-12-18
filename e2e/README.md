@@ -36,4 +36,6 @@ With Node.js 22, run the browser flows. The test runner checks the chain, seeds 
 npm run test:e2e:local
 ```
 
+The stack listens beyond loopback, so run it on a disposable machine or VM, or only on a trusted network. The Barge script stops if an `ocean` Compose project already exists. To stop, end the node process, then run `docker compose --project-name ocean down --volumes`.
+
 `ADDRESS_FILE` defaults to `$HOME/.ocean/ocean-contracts/artifacts/address.json`. `BARGE_RPC_URL` and `OCEAN_NODE_URL` default to `http://127.0.0.1:8545` and `http://127.0.0.1:8001`. Use the same values for the node and test runner when overriding them. On an ARM Mac, the stock contracts image requires AMD64 emulation. `DOCKER_DEFAULT_PLATFORM=linux/amd64` selects that platform for Barge.

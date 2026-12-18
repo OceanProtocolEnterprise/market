@@ -32,6 +32,7 @@ interface Seed {
 export const seed: Seed = JSON.parse(
   readFileSync(process.env.MARKET_E2E_SEED, 'utf8')
 )
+if (!seed.genesisHash) throw new Error('Seed file has no genesisHash')
 
 const calls = new Interface([
   'function approve(address spender, uint256 amount)',

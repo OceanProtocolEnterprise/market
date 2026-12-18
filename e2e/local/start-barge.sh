@@ -5,10 +5,21 @@ artifacts="$HOME/.ocean/ocean-contracts/artifacts"
 log=${BARGE_LOG:-/tmp/market-barge.log}
 export CONTRACTS_VERSION
 CONTRACTS_VERSION=$(node -p "require('./e2e/local/constants.cjs').contractsVersion")
+barge_dir=${1:-}
+if [[ -z "$barge_dir" || ! -d "$barge_dir" ]]; then
+  printf 'Barge directory not found: %s\n' "${barge_dir:-<missing argument>}" >&2
+  exit 1
+fi
+barge_dir=$(cd "$barge_dir" && pwd)
+existing=$(docker ps -aq --filter label=com.docker.compose.project=ocean)
+if [[ -n "$existing" ]]; then
+  printf 'An ocean Compose project already exists. Stock Barge would remove or recreate its containers.\n' >&2
+  exit 1
+fi
 rm -f "$artifacts/ready" "$artifacts/address.json"
 
 (
-  cd "$1"
+  cd "$barge_dir"
   bash start_ocean.sh --no-node --no-ipfs --no-storage 2>&1 |
     sed -E '/ganache-1 +\|/d; s/(0x)?[[:xdigit:]]{64}/[redacted]/g'
 ) > "$log" &

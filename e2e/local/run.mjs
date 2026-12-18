@@ -59,7 +59,7 @@ try {
   const deployer = await provider.getSigner(0)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const fixtureUrl = `http://127.0.0.1:${server.address().port}/dataset.csv`
+  const fixtureUrl = `http://localhost:${server.address().port}/dataset.csv`
   const fixtures = await seed({
     contracts,
     deployer,

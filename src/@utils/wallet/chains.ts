@@ -47,7 +47,8 @@ const developmentChain: Chain = {
   rpcUrls: {
     default: { http: [] },
     public: { http: [] }
-  }
+  },
+  testnet: true
 }
 
 // Custom chains with intentionally configured, approved RPC URLs.
